@@ -1,0 +1,30 @@
+# build output
+build/
+out/
+*.spv
+CMakeUserPresets.json
+
+# editors and OS
+.vs/
+.vscode/*
+!.vscode/extensions.json
+.idea/
+Thumbs.db
+desktop.ini
+.DS_Store
+
+# Python
+__pycache__/
+*.pyc
+.ipynb_checkpoints/
+.venv/
+
+# runtime files the app writes
+imgui.ini
+captures/*.rdc
+
+# local notes, not part of the repo
+AI_LOG.md
+CLAUDE.md
+.claude/
+/docs
