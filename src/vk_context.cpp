@@ -68,6 +68,14 @@ VkContext createContext(GLFWwindow* window) {
     if (unwrap(ctx.device.get_queue_index(vkb::QueueType::present), "get present queue") != ctx.queueFamily)
         throw std::runtime_error("GPU needs a separate present queue (not supported)");
 
+    // 5. Memory allocator (VMA): picks the right kind of GPU memory for each image or buffer.
+    VmaAllocatorCreateInfo allocatorInfo{};
+    allocatorInfo.instance = ctx.instance.instance;
+    allocatorInfo.physicalDevice = ctx.gpu.physical_device;
+    allocatorInfo.device = ctx.device.device;
+    allocatorInfo.vulkanApiVersion = VK_API_VERSION_1_3;
+    check(vmaCreateAllocator(&allocatorInfo, &ctx.allocator), "create memory allocator");
+
     uint32_t api = ctx.gpu.properties.apiVersion;
     std::printf("GPU: %s (Vulkan %u.%u), validation %s\n", ctx.gpu.properties.deviceName,
                 VK_API_VERSION_MAJOR(api), VK_API_VERSION_MINOR(api), kValidation ? "on" : "off");
@@ -76,6 +84,7 @@ VkContext createContext(GLFWwindow* window) {
 
 void destroyContext(VkContext& ctx) {
     // Destroy in reverse order of creation. The validation layer reports anything left over.
+    vmaDestroyAllocator(ctx.allocator);
     vkb::destroy_device(ctx.device);
     vkb::destroy_surface(ctx.instance, ctx.surface);
     vkb::destroy_instance(ctx.instance);   // also removes the validation message callback

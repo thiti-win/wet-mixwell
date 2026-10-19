@@ -1,6 +1,7 @@
 // Vulkan setup shared by the whole app: instance, chosen GPU, device and queue.
 #pragma once
 #include <VkBootstrap.h>
+#include <vk_mem_alloc.h>
 #include <vulkan/vk_enum_string_helper.h>
 
 #include <stdexcept>
@@ -28,6 +29,7 @@ struct VkContext {
     vkb::Device device;                      // our logical connection to that GPU
     VkQueue queue = VK_NULL_HANDLE;          // one queue runs compute, copies and present
     uint32_t queueFamily = 0;                // which family that queue belongs to
+    VmaAllocator allocator = VK_NULL_HANDLE; // hands out GPU memory for images and buffers (VMA)
 };
 
 VkContext createContext(GLFWwindow* window);

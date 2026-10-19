@@ -1,8 +1,16 @@
 #include "renderer.h"
 
-#include <cmath>
-
 namespace {
+
+// The compiled test shader, embedded by CMake (glslc output: a list of 32-bit numbers).
+const uint32_t kTestPatternSpirv[] = {
+#include "test_pattern.comp.inc"
+};
+
+// Must match the push_constant block in test_pattern.comp.
+struct TestPatternPush {
+    float time;
+};
 
 VkSemaphore createSemaphore(VkDevice dev) {
     VkSemaphoreCreateInfo info{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
@@ -55,11 +63,18 @@ Renderer createRenderer(const VkContext& ctx) {
 
         f.imageAcquired = createSemaphore(dev);
     }
+
+    // STORAGE: the compute shader writes it. TRANSFER_SRC: we copy it to the swapchain image.
+    r.display = createImage(ctx, kRenderSize, VK_FORMAT_R8G8B8A8_UNORM,
+                            VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT);
+    r.testPattern = createComputePass(ctx, kTestPatternSpirv, {r.display.view}, sizeof(TestPatternPush));
     return r;
 }
 
 void destroyRenderer(const VkContext& ctx, Renderer& r) {
     VkDevice dev = ctx.device.device;
+    destroyComputePass(ctx, r.testPattern);
+    destroyImage(ctx, r.display);
     for (FrameData& f : r.frames) {
         vkDestroySemaphore(dev, f.imageAcquired, nullptr);
         vkDestroyFence(dev, f.done, nullptr);
@@ -95,24 +110,48 @@ bool drawFrame(const VkContext& ctx, Swapchain& sc, Renderer& r, float timeSecon
     begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;   // recorded fresh every frame
     check(vkBeginCommandBuffer(f.cmd, &begin), "begin command buffer");
 
-    // 3a. Old contents don't matter (UNDEFINED); make the image ready to be written.
+    // 3a. Display image: make it ready for the shader to write. Old contents don't matter
+    //     (UNDEFINED), but last frame's copy must have finished reading it first.
+    transitionImage(f.cmd, r.display.image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL,
+                    VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, VK_ACCESS_2_NONE,
+                    VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
+
+    // 3b. Run the compute shader once per pixel. Each workgroup covers 8 x 8 pixels
+    //     (local_size in the shader), so round the counts up to cover the edges.
+    vkCmdBindPipeline(f.cmd, VK_PIPELINE_BIND_POINT_COMPUTE, r.testPattern.pipeline);
+    vkCmdBindDescriptorSets(f.cmd, VK_PIPELINE_BIND_POINT_COMPUTE, r.testPattern.layout, 0, 1,
+                            &r.testPattern.set, 0, nullptr);
+    TestPatternPush push{timeSeconds};
+    vkCmdPushConstants(f.cmd, r.testPattern.layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(push), &push);
+    vkCmdDispatch(f.cmd, (kRenderSize.width + 7) / 8, (kRenderSize.height + 7) / 8, 1);
+
+    // 3c. The shader's writes must finish before the copy reads the display image.
+    transitionImage(f.cmd, r.display.image, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                    VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
+                    VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_READ_BIT);
+
+    // 3d. Swapchain image: old contents don't matter; make it ready to be written.
     transitionImage(f.cmd, image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
                     VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, VK_ACCESS_2_NONE,
                     VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
 
-    // 3b. Fill it with one color that pulses over time (replaced by the compute shader in B3).
-    float pulse = 0.5f + 0.5f * std::sin(timeSeconds);
-    VkClearColorValue color = {{0.2f + 0.6f * pulse, 0.3f, 0.6f, 1.0f}};
-    VkImageSubresourceRange whole{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
-    vkCmdClearColorImage(f.cmd, image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &color, 1, &whole);
+    // 3e. Copy display -> swapchain image. A blit can also scale (1920x1080 -> window size,
+    //     smoothed with linear filtering) and convert RGBA to the swapchain's BGRA order.
+    VkImageBlit region{};
+    region.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+    region.srcOffsets[1] = {static_cast<int32_t>(kRenderSize.width), static_cast<int32_t>(kRenderSize.height), 1};
+    region.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+    region.dstOffsets[1] = {static_cast<int32_t>(sc.vkb.extent.width), static_cast<int32_t>(sc.vkb.extent.height), 1};
+    vkCmdBlitImage(f.cmd, r.display.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, image,
+                   VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region, VK_FILTER_LINEAR);
 
-    // 3c. Finish the clear, then make the image ready to be shown.
+    // 3f. Finish the copy, then make the swapchain image ready to be shown.
     transitionImage(f.cmd, image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
                     VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
                     VK_PIPELINE_STAGE_2_NONE, VK_ACCESS_2_NONE);
     check(vkEndCommandBuffer(f.cmd), "end command buffer");
 
-    // 4. Submit. Transfer work waits for imageAcquired (the barrier in 3a starts at that
+    // 4. Submit. Transfer work waits for imageAcquired (the barrier in 3d starts at that
     //    same stage, so they chain). When all work is done: signal renderDone for the
     //    present step, and the fence for the CPU.
     VkSemaphoreSubmitInfo waitInfo{VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO};

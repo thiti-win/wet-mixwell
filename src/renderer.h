@@ -1,8 +1,14 @@
 // Per-frame GPU work: record commands, submit them, show the result.
 #pragma once
+#include "compute_pass.h"
+#include "gpu_image.h"
 #include "swapchain.h"
 
 #include <vector>
+
+// The picture is computed at a fixed size, then scaled to the window. That way GPU
+// timings don't depend on the window size (the proposal's target is 1080p).
+constexpr VkExtent2D kRenderSize = {1920, 1080};
 
 // The CPU may record frame N+1 while the GPU still runs frame N. Each of these
 // "frames in flight" has its own command buffer and sync objects.
@@ -18,6 +24,8 @@ struct FrameData {
 struct Renderer {
     FrameData frames[kFramesInFlight];
     std::vector<VkSemaphore> renderDone;   // GPU -> GPU: "image drawn, may be shown"; one per swapchain image
+    GpuImage display;          // what the compute shader draws into (RGBA, kRenderSize)
+    ComputePass testPattern;   // B3 test shader; the marbling passes replace it later
     uint64_t frameNumber = 0;
 };
 

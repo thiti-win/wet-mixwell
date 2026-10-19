@@ -3,13 +3,15 @@
 Grid-free ink diffusion for real-time Vulkan marbling. Course term project (2110479 Computer
 Graphics), built on *Mixwell* (James and James, ACM TOG 45(4), SIGGRAPH 2026, CC BY 4.0).
 
-Status: Vulkan skeleton in progress (window, device, validation). Python reference done.
+Status: Vulkan skeleton in progress (a compute shader draws a test pattern to the window).
+Python reference done.
 
 ## Build and run
 
 Requirements: Windows 10/11, a GPU with Vulkan 1.3, the [LunarG Vulkan SDK](https://vulkan.lunarg.com/sdk/home),
 Visual Studio 2022 Build Tools ("Desktop development with C++"), CMake 3.24 or newer.
-GLFW and vk-bootstrap are downloaded automatically by CMake.
+GLFW, vk-bootstrap and VMA are downloaded automatically by CMake; shaders are compiled
+with the SDK's glslc during the build.
 
 ```
 cmake -S . -B build
@@ -45,5 +47,6 @@ python reference/run_experiments.py quick
 - No datasets: all scenes and colors are procedural.
 - [GLFW](https://www.glfw.org/) 3.4: zlib license.
 - [vk-bootstrap](https://github.com/charles-lunarg/vk-bootstrap) 1.4.363: MIT license.
+- [Vulkan Memory Allocator](https://github.com/GPUOpen-LibrariesAndSDKs/VulkanMemoryAllocator) 3.4.0: MIT license.
 - Mixwell paper (James and James 2026): CC BY 4.0. The code here is written from the
   paper's equations, not from the authors' code.
