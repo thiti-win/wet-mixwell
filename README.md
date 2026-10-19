@@ -3,18 +3,47 @@
 Grid-free ink diffusion for real-time Vulkan marbling. Course term project (2110479 Computer
 Graphics), built on *Mixwell* (James and James, ACM TOG 45(4), SIGGRAPH 2026, CC BY 4.0).
 
-Status: Python reference done (`reference/`); Vulkan app in progress.
+Status: Vulkan skeleton in progress (window, device, validation). Python reference done.
 
-## Build
-_(to be filled once the Vulkan skeleton exists: one command, plus GPU, driver and OS tested)_
+## Build and run
+
+Requirements: Windows 10/11, a GPU with Vulkan 1.3, the [LunarG Vulkan SDK](https://vulkan.lunarg.com/sdk/home),
+Visual Studio 2022 Build Tools ("Desktop development with C++"), CMake 3.24 or newer.
+GLFW and vk-bootstrap are downloaded automatically by CMake.
+
+```
+cmake -S . -B build
+cmake --build build --config Debug
+build\Debug\wet_mixwell.exe
+```
+
+Debug builds run with the Vulkan validation layer and synchronization validation on and
+print the number of validation messages at exit (target: 0). Release builds
+(`--config Release`) turn validation off. Option: `--frames N` quits after N frames.
+
+## Tested on
+
+| | |
+| --- | --- |
+| GPU | NVIDIA GeForce RTX 5070 Laptop GPU (8 GB) |
+| Driver | 581.83 |
+| OS | Windows 11 Home (build 26200) |
+| Vulkan SDK | 1.4.363 |
+| Compiler | MSVC 19.44 (Visual Studio 2022 Build Tools) |
 
 ## Python reference
+
+The CPU version the GPU results are checked against. See `reference/README.md`.
+
 ```
 pip install numpy scipy matplotlib
 python reference/run_experiments.py quick
 ```
 
-## Docs
-- `docs/proposal.md`: accepted proposal
-- `docs/HANDOFF.md`: decisions, algorithm notes, plan
-- `AI_LOG.md`: AI-use log (course requirement)
+## Data and licenses
+
+- No datasets: all scenes and colors are procedural.
+- [GLFW](https://www.glfw.org/) 3.4: zlib license.
+- [vk-bootstrap](https://github.com/charles-lunarg/vk-bootstrap) 1.4.363: MIT license.
+- Mixwell paper (James and James 2026): CC BY 4.0. The code here is written from the
+  paper's equations, not from the authors' code.
