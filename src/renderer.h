@@ -2,6 +2,7 @@
 #pragma once
 #include "compute_pass.h"
 #include "gpu_image.h"
+#include "gpu_timer.h"
 #include "swapchain.h"
 
 #include <vector>
@@ -26,6 +27,7 @@ struct Renderer {
     std::vector<VkSemaphore> renderDone;   // GPU -> GPU: "image drawn, may be shown"; one per swapchain image
     GpuImage display;          // what the compute shader draws into (RGBA, kRenderSize)
     ComputePass testPattern;   // B3 test shader; the marbling passes replace it later
+    GpuTimer timer;            // GPU time of each pass
     uint64_t frameNumber = 0;
 };
 

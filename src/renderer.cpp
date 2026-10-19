@@ -12,6 +12,9 @@ struct TestPatternPush {
     float time;
 };
 
+// The passes we time, in the order they run (same order as the names given to the timer).
+enum Pass : uint32_t { kPassTestPattern, kPassCopyToScreen };
+
 VkSemaphore createSemaphore(VkDevice dev) {
     VkSemaphoreCreateInfo info{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
     VkSemaphore s;
@@ -68,11 +71,13 @@ Renderer createRenderer(const VkContext& ctx) {
     r.display = createImage(ctx, kRenderSize, VK_FORMAT_R8G8B8A8_UNORM,
                             VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT);
     r.testPattern = createComputePass(ctx, kTestPatternSpirv, {r.display.view}, sizeof(TestPatternPush));
+    r.timer = createGpuTimer(ctx, {"test pattern", "copy to screen"}, kFramesInFlight);
     return r;
 }
 
 void destroyRenderer(const VkContext& ctx, Renderer& r) {
     VkDevice dev = ctx.device.device;
+    destroyGpuTimer(ctx, r.timer);
     destroyComputePass(ctx, r.testPattern);
     destroyImage(ctx, r.display);
     for (FrameData& f : r.frames) {
@@ -85,11 +90,13 @@ void destroyRenderer(const VkContext& ctx, Renderer& r) {
 
 bool drawFrame(const VkContext& ctx, Swapchain& sc, Renderer& r, float timeSeconds) {
     VkDevice dev = ctx.device.device;
-    FrameData& f = r.frames[r.frameNumber % kFramesInFlight];
+    uint32_t slot = static_cast<uint32_t>(r.frameNumber % kFramesInFlight);
+    FrameData& f = r.frames[slot];
 
     // 1. Wait until the GPU finished the last frame that used this slot, so its
-    //    command buffer and semaphore are free to reuse.
+    //    command buffer and semaphore are free to reuse, and its timestamps are ready.
     check(vkWaitForFences(dev, 1, &f.done, VK_TRUE, UINT64_MAX), "wait for frame fence");
+    timerCollect(r.timer, ctx, slot);
 
     // 2. Ask which swapchain image to draw into. It may still be on screen right now;
     //    the GPU signals f.imageAcquired once it is really free.
@@ -109,6 +116,7 @@ bool drawFrame(const VkContext& ctx, Swapchain& sc, Renderer& r, float timeSecon
     VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
     begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;   // recorded fresh every frame
     check(vkBeginCommandBuffer(f.cmd, &begin), "begin command buffer");
+    timerFrameStart(r.timer, f.cmd, slot);
 
     // 3a. Display image: make it ready for the shader to write. Old contents don't matter
     //     (UNDEFINED), but last frame's copy must have finished reading it first.
@@ -124,6 +132,7 @@ bool drawFrame(const VkContext& ctx, Swapchain& sc, Renderer& r, float timeSecon
     TestPatternPush push{timeSeconds};
     vkCmdPushConstants(f.cmd, r.testPattern.layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(push), &push);
     vkCmdDispatch(f.cmd, (kRenderSize.width + 7) / 8, (kRenderSize.height + 7) / 8, 1);
+    timerPassEnd(r.timer, f.cmd, slot, kPassTestPattern);
 
     // 3c. The shader's writes must finish before the copy reads the display image.
     transitionImage(f.cmd, r.display.image, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
@@ -144,6 +153,7 @@ bool drawFrame(const VkContext& ctx, Swapchain& sc, Renderer& r, float timeSecon
     region.dstOffsets[1] = {static_cast<int32_t>(sc.vkb.extent.width), static_cast<int32_t>(sc.vkb.extent.height), 1};
     vkCmdBlitImage(f.cmd, r.display.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, image,
                    VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region, VK_FILTER_LINEAR);
+    timerPassEnd(r.timer, f.cmd, slot, kPassCopyToScreen);
 
     // 3f. Finish the copy, then make the swapchain image ready to be shown.
     transitionImage(f.cmd, image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,

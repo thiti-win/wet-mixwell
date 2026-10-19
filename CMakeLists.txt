@@ -54,6 +54,7 @@ add_executable(wet_mixwell
     src/swapchain.cpp
     src/gpu_image.cpp
     src/compute_pass.cpp
+    src/gpu_timer.cpp
     src/renderer.cpp)
 add_dependencies(wet_mixwell shaders)
 target_include_directories(wet_mixwell PRIVATE ${SHADER_OUT_DIR})

@@ -21,7 +21,14 @@ build\Debug\wet_mixwell.exe
 
 Debug builds run with the Vulkan validation layer and synchronization validation on and
 print the number of validation messages at exit (target: 0). Release builds
-(`--config Release`) turn validation off. Option: `--frames N` quits after N frames.
+(`--config Release`) turn validation off.
+
+Options: `--frames N` quits after N frames; `--no-vsync` starts with vsync off. Key **V**
+toggles vsync. The window title shows the GPU time of each pass (median of the last 300
+frames, from GPU timestamp queries), and the same numbers are printed at exit.
+
+Timing runs: Release build, vsync off, for example
+`build\Release\wet_mixwell.exe --frames 3000 --no-vsync`.
 
 ## Tested on
 
