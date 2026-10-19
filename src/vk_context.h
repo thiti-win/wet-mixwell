@@ -1,8 +1,25 @@
 // Vulkan setup shared by the whole app: instance, chosen GPU, device and queue.
 #pragma once
 #include <VkBootstrap.h>
+#include <vulkan/vk_enum_string_helper.h>
+
+#include <stdexcept>
+#include <string>
 
 struct GLFWwindow;
+
+// Stop with a readable message if a Vulkan call failed (e.g. "VK_ERROR_OUT_OF_DEVICE_MEMORY").
+inline void check(VkResult result, const char* what) {
+    if (result != VK_SUCCESS)
+        throw std::runtime_error(std::string(what) + ": " + string_VkResult(result));
+}
+
+// vk-bootstrap returns either a value or an error. Stop with a clear message on error.
+template <typename T>
+T unwrap(vkb::Result<T> result, const char* what) {
+    if (!result) throw std::runtime_error(std::string(what) + ": " + result.error().message());
+    return result.value();
+}
 
 struct VkContext {
     vkb::Instance instance;                  // our connection to Vulkan (+ validation in Debug)

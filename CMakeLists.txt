@@ -26,7 +26,9 @@ FetchContent_MakeAvailable(glfw vk-bootstrap)
 
 add_executable(wet_mixwell
     src/main.cpp
-    src/vk_context.cpp)
+    src/vk_context.cpp
+    src/swapchain.cpp
+    src/renderer.cpp)
 target_link_libraries(wet_mixwell PRIVATE Vulkan::Vulkan glfw vk-bootstrap::vk-bootstrap)
 if(MSVC)
     target_compile_options(wet_mixwell PRIVATE /W4)

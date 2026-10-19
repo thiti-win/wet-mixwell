@@ -4,8 +4,6 @@
 #include <GLFW/glfw3.h>
 
 #include <cstdio>
-#include <stdexcept>
-#include <string>
 
 namespace {
 
@@ -26,13 +24,6 @@ VKAPI_ATTR VkBool32 VKAPI_CALL onValidationMessage(
         (severity & VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT) ? "ERROR" : "WARNING";
     std::fprintf(stderr, "[validation %s] %s\n\n", level, data->pMessage);
     return VK_FALSE;   // let the Vulkan call continue; we only report
-}
-
-// vk-bootstrap returns either a value or an error. Stop with a clear message on error.
-template <typename T>
-T unwrap(vkb::Result<T> result, const char* what) {
-    if (!result) throw std::runtime_error(std::string(what) + ": " + result.error().message());
-    return result.value();
 }
 
 }  // namespace
