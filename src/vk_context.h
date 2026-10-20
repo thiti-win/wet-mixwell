@@ -35,5 +35,7 @@ struct VkContext {
 VkContext createContext(GLFWwindow* window);
 void destroyContext(VkContext& ctx);
 
-// How many validation messages were printed so far. The course target is zero.
+// Is the validation layer on (Debug build)? How many messages has it printed so far?
+// The course target is zero.
+bool validationEnabled();
 int validationMessageCount();

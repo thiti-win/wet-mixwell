@@ -90,4 +90,5 @@ void destroyContext(VkContext& ctx) {
     vkb::destroy_instance(ctx.instance);   // also removes the validation message callback
 }
 
+bool validationEnabled() { return kValidation; }
 int validationMessageCount() { return g_validationMessages; }

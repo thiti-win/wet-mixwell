@@ -1,5 +1,7 @@
 #include "renderer.h"
 
+#include <imgui_impl_vulkan.h>
+
 namespace {
 
 // The compiled test shader, embedded by CMake (glslc output: a list of 32-bit numbers).
@@ -13,7 +15,7 @@ struct TestPatternPush {
 };
 
 // The passes we time, in the order they run (same order as the names given to the timer).
-enum Pass : uint32_t { kPassTestPattern, kPassCopyToScreen };
+enum Pass : uint32_t { kPassTestPattern, kPassCopyToScreen, kPassUi };
 
 VkSemaphore createSemaphore(VkDevice dev) {
     VkSemaphoreCreateInfo info{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
@@ -71,7 +73,7 @@ Renderer createRenderer(const VkContext& ctx) {
     r.display = createImage(ctx, kRenderSize, VK_FORMAT_R8G8B8A8_UNORM,
                             VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT);
     r.testPattern = createComputePass(ctx, kTestPatternSpirv, {r.display.view}, sizeof(TestPatternPush));
-    r.timer = createGpuTimer(ctx, {"test pattern", "copy to screen"}, kFramesInFlight);
+    r.timer = createGpuTimer(ctx, {"test pattern", "copy to screen", "UI overlay"}, kFramesInFlight);
     return r;
 }
 
@@ -88,7 +90,7 @@ void destroyRenderer(const VkContext& ctx, Renderer& r) {
     for (VkSemaphore s : r.renderDone) vkDestroySemaphore(dev, s, nullptr);
 }
 
-bool drawFrame(const VkContext& ctx, Swapchain& sc, Renderer& r, float timeSeconds) {
+bool drawFrame(const VkContext& ctx, Swapchain& sc, Renderer& r, float timeSeconds, ImDrawData* ui) {
     VkDevice dev = ctx.device.device;
     uint32_t slot = static_cast<uint32_t>(r.frameNumber % kFramesInFlight);
     FrameData& f = r.frames[slot];
@@ -155,9 +157,30 @@ bool drawFrame(const VkContext& ctx, Swapchain& sc, Renderer& r, float timeSecon
                    VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region, VK_FILTER_LINEAR);
     timerPassEnd(r.timer, f.cmd, slot, kPassCopyToScreen);
 
-    // 3f. Finish the copy, then make the swapchain image ready to be shown.
-    transitionImage(f.cmd, image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
+    // 3f. UI overlay. The copy must finish before we draw on top of it; the image becomes
+    //     a color attachment (a target that triangles are drawn into).
+    transitionImage(f.cmd, image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
                     VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                    VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+                    VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT);
+    VkRenderingAttachmentInfo colorAttachment{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
+    colorAttachment.imageView = sc.views[imageIndex];
+    colorAttachment.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+    colorAttachment.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;      // keep the copied picture underneath
+    colorAttachment.storeOp = VK_ATTACHMENT_STORE_OP_STORE;   // keep the result
+    VkRenderingInfo rendering{VK_STRUCTURE_TYPE_RENDERING_INFO};
+    rendering.renderArea = {{0, 0}, sc.vkb.extent};
+    rendering.layerCount = 1;
+    rendering.colorAttachmentCount = 1;
+    rendering.pColorAttachments = &colorAttachment;
+    vkCmdBeginRendering(f.cmd, &rendering);   // dynamic rendering: no render pass objects needed
+    ImGui_ImplVulkan_RenderDrawData(ui, f.cmd);
+    vkCmdEndRendering(f.cmd);
+    timerPassEnd(r.timer, f.cmd, slot, kPassUi);
+
+    // 3g. Finish drawing, then make the swapchain image ready to be shown.
+    transitionImage(f.cmd, image, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
+                    VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
                     VK_PIPELINE_STAGE_2_NONE, VK_ACCESS_2_NONE);
     check(vkEndCommandBuffer(f.cmd), "end command buffer");
 

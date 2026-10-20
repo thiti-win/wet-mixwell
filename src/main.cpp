@@ -4,8 +4,12 @@
 //   --frames N   quit by itself after N frames (prints the GPU timings at exit)
 //   --no-vsync   start with vsync off (needed for timing runs); key V toggles it
 #include "renderer.h"
+#include "ui.h"
 
 #include <GLFW/glfw3.h>
+#include <imgui.h>
+#include <imgui_impl_glfw.h>
+#include <imgui_impl_vulkan.h>
 
 #include <cstdio>
 #include <cstdlib>
@@ -42,6 +46,7 @@ int main(int argc, char** argv) {
         glfwGetFramebufferSize(window, &width, &height);
         Swapchain swapchain = createSwapchain(ctx, width, height, vsync);
         Renderer renderer = createRenderer(ctx);
+        initUi(ctx, window);   // after our GLFW callbacks, so ImGui forwards events to them
 
         // Rebuild the swapchain at the current window size and vsync setting. While
         // minimized (size 0), wait for the window to come back instead of drawing.
@@ -58,32 +63,30 @@ int main(int argc, char** argv) {
             swapchain = fresh;
         };
 
-        double lastTitleUpdate = glfwGetTime();
-        long framesSinceTitle = 0;
         for (long frame = 0; !glfwWindowShouldClose(window) && frame != maxFrames; ++frame) {
             glfwPollEvents();
+
+            // Build this frame's UI panel. The vsync checkbox and the V key both change wantVsync.
+            ImGui_ImplVulkan_NewFrame();
+            ImGui_ImplGlfw_NewFrame();
+            ImGui::NewFrame();
+            bool wantVsync = vsync;
+            buildUi(ctx, renderer, wantVsync);
+            ImGui::Render();
             if (g_toggleVsync) {
                 g_toggleVsync = false;
-                vsync = !vsync;
-                rebuildSwapchain();
+                wantVsync = !vsync;
             }
-            bool ok = drawFrame(ctx, swapchain, renderer, static_cast<float>(glfwGetTime()));
-            if (!ok || g_windowResized) {
-                g_windowResized = false;
+            if (wantVsync != vsync) {
+                vsync = wantVsync;
                 rebuildSwapchain();
             }
 
-            // Twice a second, show the GPU timings in the window title. The fps number is
-            // only a rough CPU-side count; the ms values come from GPU timestamps.
-            ++framesSinceTitle;
-            double now = glfwGetTime();
-            if (now - lastTitleUpdate >= 0.5) {
-                std::string title = "Wet Mixwell | " + timerSummary(renderer.timer) +
-                                    (swapchain.vkb.present_mode == VK_PRESENT_MODE_FIFO_KHR ? " | vsync on" : " | vsync off") +
-                                    " | " + std::to_string(static_cast<int>(framesSinceTitle / (now - lastTitleUpdate))) + " fps";
-                glfwSetWindowTitle(window, title.c_str());
-                lastTitleUpdate = now;
-                framesSinceTitle = 0;
+            bool ok = drawFrame(ctx, swapchain, renderer, static_cast<float>(glfwGetTime()),
+                                ImGui::GetDrawData());
+            if (!ok || g_windowResized) {
+                g_windowResized = false;
+                rebuildSwapchain();
             }
         }
 
@@ -91,6 +94,7 @@ int main(int argc, char** argv) {
         timings = "GPU time per pass, median of " + std::to_string(timerSampleCount(renderer.timer)) +
                   " frames (" + string_VkPresentModeKHR(swapchain.vkb.present_mode) + "): " +
                   timerSummary(renderer.timer);
+        shutdownUi();
         destroyRenderer(ctx, renderer);
         destroySwapchain(swapchain);
         destroyContext(ctx);

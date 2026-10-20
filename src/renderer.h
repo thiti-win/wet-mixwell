@@ -34,6 +34,8 @@ struct Renderer {
 Renderer createRenderer(const VkContext& ctx);
 void destroyRenderer(const VkContext& ctx, Renderer& r);
 
-// Draws and shows one frame. Returns false when the swapchain must be rebuilt
-// (the window changed size).
-bool drawFrame(const VkContext& ctx, Swapchain& sc, Renderer& r, float timeSeconds);
+struct ImDrawData;   // the UI panel's triangles, made by ImGui::Render()
+
+// Draws and shows one frame, with the UI panel on top. Returns false when the swapchain
+// must be rebuilt (the window changed size).
+bool drawFrame(const VkContext& ctx, Swapchain& sc, Renderer& r, float timeSeconds, ImDrawData* ui);

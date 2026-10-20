@@ -4,9 +4,14 @@
 
 #include <vector>
 
+// UNORM: the color numbers we write are shown as they are, with no extra gamma step.
+// The Python reference saves its PNGs the same way, so the two compare 1:1.
+constexpr VkFormat kSwapchainFormat = VK_FORMAT_B8G8R8A8_UNORM;
+
 struct Swapchain {
-    vkb::Swapchain vkb;            // handle, image format and size
-    std::vector<VkImage> images;   // we draw into one while another is on screen
+    vkb::Swapchain vkb;               // handle, image format, size and present mode
+    std::vector<VkImage> images;      // we draw into one while another is on screen
+    std::vector<VkImageView> views;   // one view per image, needed to render the UI into it
 };
 
 // Create a swapchain for a width x height window. vsync on: FIFO (wait for the screen's

@@ -26,7 +26,24 @@ FetchContent_Declare(vma                        # GPU memory allocator (MIT lice
     GIT_REPOSITORY https://github.com/GPUOpen-LibrariesAndSDKs/VulkanMemoryAllocator.git
     GIT_TAG v3.4.0
     GIT_SHALLOW TRUE)
-FetchContent_MakeAvailable(glfw vk-bootstrap vma)
+FetchContent_Declare(imgui                      # on-screen UI panel (MIT license)
+    GIT_REPOSITORY https://github.com/ocornut/imgui.git
+    GIT_TAG v1.92.9
+    GIT_SHALLOW TRUE)
+FetchContent_MakeAvailable(glfw vk-bootstrap vma imgui)
+
+# Dear ImGui has no CMake build of its own: compile its core files and its GLFW
+# (input) and Vulkan (drawing) backends into a small library here.
+add_library(imgui STATIC
+    ${imgui_SOURCE_DIR}/imgui.cpp
+    ${imgui_SOURCE_DIR}/imgui_demo.cpp
+    ${imgui_SOURCE_DIR}/imgui_draw.cpp
+    ${imgui_SOURCE_DIR}/imgui_tables.cpp
+    ${imgui_SOURCE_DIR}/imgui_widgets.cpp
+    ${imgui_SOURCE_DIR}/backends/imgui_impl_glfw.cpp
+    ${imgui_SOURCE_DIR}/backends/imgui_impl_vulkan.cpp)
+target_include_directories(imgui PUBLIC ${imgui_SOURCE_DIR} ${imgui_SOURCE_DIR}/backends)
+target_link_libraries(imgui PUBLIC glfw Vulkan::Vulkan)
 
 # Shaders: glslc compiles each GLSL file to SPIR-V, written as a list of numbers
 # (build/shaders/<name>.inc) that the C++ code #includes, so the program has no
@@ -55,11 +72,12 @@ add_executable(wet_mixwell
     src/gpu_image.cpp
     src/compute_pass.cpp
     src/gpu_timer.cpp
-    src/renderer.cpp)
+    src/renderer.cpp
+    src/ui.cpp)
 add_dependencies(wet_mixwell shaders)
 target_include_directories(wet_mixwell PRIVATE ${SHADER_OUT_DIR})
 target_link_libraries(wet_mixwell PRIVATE
-    Vulkan::Vulkan glfw vk-bootstrap::vk-bootstrap GPUOpen::VulkanMemoryAllocator)
+    Vulkan::Vulkan glfw vk-bootstrap::vk-bootstrap GPUOpen::VulkanMemoryAllocator imgui)
 if(MSVC)
     target_compile_options(wet_mixwell PRIVATE /W4)
 endif()
