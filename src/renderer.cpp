@@ -1,5 +1,7 @@
 #include "renderer.h"
 
+#include "npy.h"
+
 #include <imgui_impl_vulkan.h>
 
 #include <algorithm>
@@ -54,7 +56,7 @@ void transitionImage(VkCommandBuffer cmd, VkImage image, VkImageLayout from, VkI
 
 }  // namespace
 
-Renderer createRenderer(const VkContext& ctx, const Scene& scene) {
+Renderer createRenderer(const VkContext& ctx, const Scene& scene, VkExtent2D renderSize) {
     VkDevice dev = ctx.device.device;
     Renderer r;
     for (FrameData& f : r.frames) {
@@ -75,8 +77,10 @@ Renderer createRenderer(const VkContext& ctx, const Scene& scene) {
         f.imageAcquired = createSemaphore(dev);
     }
 
-    // STORAGE: the compute shader writes it. TRANSFER_SRC: we copy it to the swapchain image.
-    r.display = createImage(ctx, kRenderSize, VK_FORMAT_R8G8B8A8_UNORM,
+    // STORAGE: the compute shader writes it. TRANSFER_SRC: we copy it to the swapchain
+    // image, and to a buffer when saving it.
+    r.renderSize = renderSize;
+    r.display = createImage(ctx, r.renderSize, VK_FORMAT_R8G8B8A8_UNORM,
                             VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT);
 
     // The event list goes into a storage buffer once, before any frame runs. CPU writes
@@ -91,7 +95,7 @@ Renderer createRenderer(const VkContext& ctx, const Scene& scene) {
 
     // Show the canvas's full height (y from 0 to 1), centered; the width follows the
     // image's aspect ratio, so the sides show the (infinite) paper beyond the [0,1] square.
-    float halfWidth = 0.5f * static_cast<float>(kRenderSize.width) / static_cast<float>(kRenderSize.height);
+    float halfWidth = 0.5f * static_cast<float>(r.renderSize.width) / static_cast<float>(r.renderSize.height);
     float view[4] = {0.5f - halfWidth, 0.0f, 0.5f + halfWidth, 1.0f};
     std::copy(std::begin(view), std::end(view), r.view);
 
@@ -99,6 +103,67 @@ Renderer createRenderer(const VkContext& ctx, const Scene& scene) {
                                sizeof(WalkPush));
     r.timer = createGpuTimer(ctx, {"walk", "copy to screen", "UI overlay"}, kFramesInFlight);
     return r;
+}
+
+void saveDisplayImage(const VkContext& ctx, const Renderer& r, const std::string& path) {
+    if (r.frameNumber == 0) throw std::runtime_error("saveDisplayImage: no frame has been drawn yet");
+    VkDevice dev = ctx.device.device;
+    uint32_t width = r.renderSize.width, height = r.renderSize.height;
+    VkDeviceSize bytes = VkDeviceSize(width) * height * 4;   // RGBA, one byte per channel
+    GpuBuffer readback = createMappedBuffer(ctx, bytes, VK_BUFFER_USAGE_TRANSFER_DST_BIT, CpuAccess::Read);
+
+    // A one-off command buffer, from its own small pool.
+    VkCommandPoolCreateInfo poolInfo{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
+    poolInfo.flags = VK_COMMAND_POOL_CREATE_TRANSIENT_BIT;   // short-lived command buffers
+    poolInfo.queueFamilyIndex = ctx.queueFamily;
+    VkCommandPool pool;
+    check(vkCreateCommandPool(dev, &poolInfo, nullptr, &pool), "create command pool");
+    VkCommandBufferAllocateInfo allocInfo{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
+    allocInfo.commandPool = pool;
+    allocInfo.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+    allocInfo.commandBufferCount = 1;
+    VkCommandBuffer cmd;
+    check(vkAllocateCommandBuffers(dev, &allocInfo, &cmd), "allocate command buffer");
+    VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+    begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+    check(vkBeginCommandBuffer(cmd, &begin), "begin command buffer");
+
+    // 1. Copy the image into the buffer, rows one after another. After a frame the display
+    //    image is already in TRANSFER_SRC layout (step 3c), and that barrier already made
+    //    the shader's writes visible to copies, so no barrier is needed before this one.
+    VkBufferImageCopy region{};
+    region.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+    region.imageExtent = {width, height, 1};
+    vkCmdCopyImageToBuffer(cmd, r.display.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, readback.buffer, 1, &region);
+
+    // 2. The copy's writes must be visible to the CPU ("host") before it reads them.
+    VkBufferMemoryBarrier2 toHost{VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2};
+    toHost.srcStageMask = VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT;
+    toHost.srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
+    toHost.dstStageMask = VK_PIPELINE_STAGE_2_HOST_BIT;
+    toHost.dstAccessMask = VK_ACCESS_2_HOST_READ_BIT;
+    toHost.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    toHost.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    toHost.buffer = readback.buffer;
+    toHost.size = VK_WHOLE_SIZE;
+    VkDependencyInfo dep{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+    dep.bufferMemoryBarrierCount = 1;
+    dep.pBufferMemoryBarriers = &toHost;
+    vkCmdPipelineBarrier2(cmd, &dep);
+    check(vkEndCommandBuffer(cmd), "end command buffer");
+
+    // 3. Submit, wait until the GPU is done, then write the bytes to the file.
+    VkCommandBufferSubmitInfo cmdInfo{VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO};
+    cmdInfo.commandBuffer = cmd;
+    VkSubmitInfo2 submit{VK_STRUCTURE_TYPE_SUBMIT_INFO_2};
+    submit.commandBufferInfoCount = 1;
+    submit.pCommandBufferInfos = &cmdInfo;
+    check(vkQueueSubmit2(ctx.queue, 1, &submit, VK_NULL_HANDLE), "submit readback");
+    check(vkQueueWaitIdle(ctx.queue), "wait for readback");
+    writeNpy(path, readBuffer(ctx, readback), "|u1", 1, {height, width, 4});
+
+    vkDestroyCommandPool(dev, pool, nullptr);
+    destroyBuffer(ctx, readback);
 }
 
 void destroyRenderer(const VkContext& ctx, Renderer& r) {
@@ -160,7 +225,7 @@ bool drawFrame(const VkContext& ctx, Swapchain& sc, Renderer& r, ImDrawData* ui)
     std::copy(std::begin(r.baseColor), std::end(r.baseColor), push.baseColor);
     push.eventCount = r.eventCount;
     vkCmdPushConstants(f.cmd, r.walk.layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(push), &push);
-    vkCmdDispatch(f.cmd, (kRenderSize.width + 7) / 8, (kRenderSize.height + 7) / 8, 1);
+    vkCmdDispatch(f.cmd, (r.renderSize.width + 7) / 8, (r.renderSize.height + 7) / 8, 1);
     timerPassEnd(r.timer, f.cmd, slot, kPassWalk);
 
     // 3c. The shader's writes must finish before the copy reads the display image.
@@ -177,7 +242,7 @@ bool drawFrame(const VkContext& ctx, Swapchain& sc, Renderer& r, ImDrawData* ui)
     //     smoothed with linear filtering) and convert RGBA to the swapchain's BGRA order.
     VkImageBlit region{};
     region.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-    region.srcOffsets[1] = {static_cast<int32_t>(kRenderSize.width), static_cast<int32_t>(kRenderSize.height), 1};
+    region.srcOffsets[1] = {static_cast<int32_t>(r.renderSize.width), static_cast<int32_t>(r.renderSize.height), 1};
     region.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
     region.dstOffsets[1] = {static_cast<int32_t>(sc.vkb.extent.width), static_cast<int32_t>(sc.vkb.extent.height), 1};
     vkCmdBlitImage(f.cmd, r.display.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, image,

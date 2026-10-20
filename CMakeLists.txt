@@ -79,6 +79,7 @@ add_executable(wet_mixwell
     src/gpu_buffer.cpp
     src/compute_pass.cpp
     src/scene.cpp
+    src/npy.cpp
     src/gpu_timer.cpp
     src/renderer.cpp
     src/ui.cpp)

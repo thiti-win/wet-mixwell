@@ -7,11 +7,13 @@
 #include "scene.h"
 #include "swapchain.h"
 
+#include <string>
 #include <vector>
 
-// The picture is computed at a fixed size, then scaled to the window. That way GPU
-// timings don't depend on the window size (the proposal's target is 1080p).
-constexpr VkExtent2D kRenderSize = {1920, 1080};
+// The picture is computed at a fixed size (chosen at startup, --size), then scaled to the
+// window. That way GPU timings don't depend on the window size. The proposal's target is
+// 1080p, so that is the default.
+constexpr VkExtent2D kDefaultRenderSize = {1920, 1080};
 
 // The CPU may record frame N+1 while the GPU still runs frame N. Each of these
 // "frames in flight" has its own command buffer and sync objects.
@@ -27,7 +29,8 @@ struct FrameData {
 struct Renderer {
     FrameData frames[kFramesInFlight];
     std::vector<VkSemaphore> renderDone;   // GPU -> GPU: "image drawn, may be shown"; one per swapchain image
-    GpuImage display;          // what the walk shader draws into (RGBA, kRenderSize)
+    VkExtent2D renderSize{};   // pixels computed per frame
+    GpuImage display;          // what the walk shader draws into (RGBA, renderSize)
     GpuBuffer events;          // the scene's events, read by the walk shader
     uint32_t eventCount = 0;
     float baseColor[4] = {};   // paper color
@@ -37,8 +40,12 @@ struct Renderer {
     uint64_t frameNumber = 0;
 };
 
-Renderer createRenderer(const VkContext& ctx, const Scene& scene);
+Renderer createRenderer(const VkContext& ctx, const Scene& scene, VkExtent2D renderSize);
 void destroyRenderer(const VkContext& ctx, Renderer& r);
+
+// Copies the display image back to the CPU and writes it to a NumPy .npy file
+// (height x width x 4 bytes, RGBA). Call after at least one frame, with the GPU idle.
+void saveDisplayImage(const VkContext& ctx, const Renderer& r, const std::string& path);
 
 struct ImDrawData;   // the UI panel's triangles, made by ImGui::Render()
 

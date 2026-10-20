@@ -48,7 +48,7 @@ void buildUi(const VkContext& ctx, const Renderer& r, bool& vsync) {
     ImGui::SetNextWindowPos(ImVec2(10, 10), ImGuiCond_FirstUseEver);
     ImGui::Begin("Wet Mixwell", nullptr, ImGuiWindowFlags_AlwaysAutoResize);
     ImGui::Text("GPU: %s", ctx.gpu.properties.deviceName);
-    ImGui::Text("Render size: %u x %u", kRenderSize.width, kRenderSize.height);
+    ImGui::Text("Render size: %u x %u", r.renderSize.width, r.renderSize.height);
 
     ImGui::SeparatorText("GPU time per pass");
     ImGui::Text("median of the last %zu frames", timerSampleCount(r.timer));

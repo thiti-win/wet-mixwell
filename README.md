@@ -27,7 +27,9 @@ print the number of validation messages at exit (target: 0). Release builds turn
 validation off.
 
 Options: `--scene FILE` picks the scene (default `scenes/drops.json`, so run from the repo
-folder); `--frames N` quits after N frames; `--no-vsync` starts with vsync off. Key **V**
+folder); `--size W H` sets the pixels computed per frame (default 1920 1080); `--frames N`
+quits after N frames; `--save FILE` saves the rendered image as a NumPy `.npy` file at exit
+(after 1 frame unless `--frames` is given); `--no-vsync` starts with vsync off. Key **V**
 or the panel's checkbox toggles vsync. The on-screen panel shows the GPU time of each pass
 (median of the last 300 frames, from GPU timestamp queries); the same numbers are printed
 at exit.
@@ -54,6 +56,21 @@ The CPU version the GPU results are checked against. See `reference/README.md`.
 pip install numpy scipy matplotlib
 python reference/run_experiments.py quick
 ```
+
+## Checking the GPU against Python
+
+```
+python tools/compare.py scenes/drops.json [--size 960 540]
+```
+
+Runs the app with `--save`, computes the same pixels with the Python reference, and prints
+the difference (PASS when no pixel differs by more than 8-bit rounding, apart from at most
+0.01% of pixels lying exactly on an edge). A GPU | Python | difference figure goes to
+`build/compare/`.
+
+| Scene | Size | Pixels beyond 8-bit rounding | Max error | Result |
+| --- | --- | --- | --- | --- |
+| `drops.json` | 1920x1080 | 0 of 2,073,600 | 0.0020 (= 0.5/255) | PASS |
 
 ## Data and licenses
 

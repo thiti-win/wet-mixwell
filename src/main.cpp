@@ -1,8 +1,10 @@
 // Wet Mixwell: entry point. Opens a window, connects to the GPU, runs the frame loop.
 //
-// Usage: wet_mixwell [--scene FILE] [--frames N] [--no-vsync]
+// Usage: wet_mixwell [--scene FILE] [--size W H] [--frames N] [--save FILE] [--no-vsync]
 //   --scene FILE  scene to render (default scenes/drops.json, relative to the repo folder)
+//   --size W H    pixels computed per frame (default 1920 1080)
 //   --frames N    quit by itself after N frames (prints the GPU timings at exit)
+//   --save FILE   at exit, save the rendered image as a NumPy .npy file (default: 1 frame)
 //   --no-vsync    start with vsync off (needed for timing runs); key V toggles it
 #include "renderer.h"
 #include "ui.h"
@@ -25,13 +27,25 @@ bool g_toggleVsync = false;     // set when the V key is pressed
 
 int main(int argc, char** argv) {
     std::string scenePath = "scenes/drops.json";
-    long maxFrames = -1;   // -1 = run until the window is closed
+    std::string savePath;   // empty = don't save
+    VkExtent2D renderSize = kDefaultRenderSize;
+    long maxFrames = -1;    // -1 = run until the window is closed
     bool vsync = true;
     for (int i = 1; i < argc; ++i) {
         if (std::strcmp(argv[i], "--scene") == 0 && i + 1 < argc) scenePath = argv[++i];
+        else if (std::strcmp(argv[i], "--save") == 0 && i + 1 < argc) savePath = argv[++i];
         else if (std::strcmp(argv[i], "--frames") == 0 && i + 1 < argc) maxFrames = std::atol(argv[++i]);
         else if (std::strcmp(argv[i], "--no-vsync") == 0) vsync = false;
+        else if (std::strcmp(argv[i], "--size") == 0 && i + 2 < argc) {
+            renderSize.width = static_cast<uint32_t>(std::atol(argv[++i]));
+            renderSize.height = static_cast<uint32_t>(std::atol(argv[++i]));
+        }
     }
+    if (renderSize.width == 0 || renderSize.height == 0) {
+        std::fprintf(stderr, "error: --size needs two positive numbers\n");
+        return 1;
+    }
+    if (!savePath.empty() && maxFrames < 0) maxFrames = 1;   // saving: one frame is enough
 
     std::string timings;   // GPU timing summary, printed at exit
     try {
@@ -51,7 +65,7 @@ int main(int argc, char** argv) {
         int width = 0, height = 0;
         glfwGetFramebufferSize(window, &width, &height);
         Swapchain swapchain = createSwapchain(ctx, width, height, vsync);
-        Renderer renderer = createRenderer(ctx, scene);
+        Renderer renderer = createRenderer(ctx, scene, renderSize);
         initUi(ctx, window);   // after our GLFW callbacks, so ImGui forwards events to them
 
         // Rebuild the swapchain at the current window size and vsync setting. While
@@ -95,10 +109,15 @@ int main(int argc, char** argv) {
             }
         }
 
-        vkDeviceWaitIdle(ctx.device.device);   // let the GPU finish before destroying anything
-        timings = "GPU time per pass, median of " + std::to_string(timerSampleCount(renderer.timer)) +
-                  " frames (" + string_VkPresentModeKHR(swapchain.vkb.present_mode) + "): " +
-                  timerSummary(renderer.timer);
+        vkDeviceWaitIdle(ctx.device.device);   // let the GPU finish before saving or destroying anything
+        if (!savePath.empty()) {
+            saveDisplayImage(ctx, renderer, savePath);
+            std::printf("saved %ux%u image to %s\n", renderSize.width, renderSize.height, savePath.c_str());
+        }
+        if (timerSampleCount(renderer.timer) > 0)   // none when only 1-2 frames ran (still in flight)
+            timings = "GPU time per pass, median of " + std::to_string(timerSampleCount(renderer.timer)) +
+                      " frames (" + string_VkPresentModeKHR(swapchain.vkb.present_mode) + "): " +
+                      timerSummary(renderer.timer);
         shutdownUi();
         destroyRenderer(ctx, renderer);
         destroySwapchain(swapchain);
@@ -109,7 +128,7 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "error: %s\n", e.what());
         return 1;
     }
-    std::printf("%s\n", timings.c_str());
+    if (!timings.empty()) std::printf("%s\n", timings.c_str());
     std::printf("validation messages: %d\n", validationMessageCount());
     return validationMessageCount() == 0 ? 0 : 2;
 }
