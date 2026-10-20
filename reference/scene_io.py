@@ -41,3 +41,28 @@ def load_scene(path):
         else:
             raise ValueError(f"unknown event type {kind!r}")
     return events, base_color, scene.get("diffusivity", 0.0)
+
+
+def save_scene(path, events, paper_color, D=0.0, comment=""):
+    """Write events (oldest first) as a scene file, one event per line."""
+    def as_dict(ev):
+        if isinstance(ev, Drop):
+            return {"type": "drop", "center": [float(v) for v in ev.center], "radius": float(ev.radius),
+                    "color": [float(v) for v in ev.color]}
+        if isinstance(ev, Comb):
+            return {"type": "comb", "origin": [float(v) for v in ev.origin],
+                    "direction": [float(v) for v in ev.direction], "spacing": float(ev.spacing),
+                    "tines": int(ev.n_tines), "eps": float(ev.eps)}
+        if isinstance(ev, Stroke):
+            return {"type": "stroke", "points": [[float(x), float(y)] for x, y in ev.points], "eps": float(ev.eps)}
+        if isinstance(ev, Wait):
+            return {"type": "wait", "dt": float(ev.dt)}
+        raise TypeError(f"unknown event {ev!r}")
+
+    lines = ",\n    ".join(json.dumps(as_dict(ev)) for ev in events)
+    with open(path, "w") as f:
+        f.write("{\n")
+        f.write(f'  "comment": {json.dumps(comment)},\n')
+        f.write(f'  "base": {json.dumps({"type": "solid", "color": [float(v) for v in paper_color]})},\n')
+        f.write(f'  "diffusivity": {float(D)},\n')
+        f.write(f'  "events": [\n    {lines}\n  ]\n}}\n')

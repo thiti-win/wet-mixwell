@@ -4,7 +4,7 @@ Grid-free ink diffusion for real-time Vulkan marbling. Course term project (2110
 Graphics), built on *Mixwell* (James and James, ACM TOG 45(4), SIGGRAPH 2026, CC BY 4.0).
 
 Status: Vulkan skeleton done (GPU timings per pass in an on-screen panel). Marbling shader
-in progress: ink drops work; combs, strokes and diffusion next. Python reference done.
+in progress: ink drops and combs match the Python reference; strokes and diffusion next.
 
 ## Build and run
 
@@ -68,9 +68,13 @@ the difference (PASS when no pixel differs by more than 8-bit rounding, apart fr
 0.01% of pixels lying exactly on an edge). A GPU | Python | difference figure goes to
 `build/compare/`.
 
-| Scene | Size | Pixels beyond 8-bit rounding | Max error | Result |
-| --- | --- | --- | --- | --- |
-| `drops.json` | 1920x1080 | 0 of 2,073,600 | 0.0020 (= 0.5/255) | PASS |
+| Scene | Size | Pixels beyond 8-bit rounding | Result |
+| --- | --- | --- | --- |
+| `drops.json` (6 drops) | 1920x1080 | 0 of 2,073,600 | PASS |
+| `combs.json` (60 drops, Gel-Git comb) | 1920x1080 | 3 of 2,073,600 (edge pixels, 32- vs 64-bit) | PASS |
+
+Generated scenes (`combs.json`, ...) come from `python tools/make_scenes.py`, which uses the
+same helpers as the reference figures.
 
 ## Data and licenses
 

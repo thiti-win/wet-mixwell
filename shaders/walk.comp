@@ -5,7 +5,7 @@
 // If the walk lands inside an ink drop, the pixel shows that drop's ink; if it gets
 // through every event, it shows the base paper color.
 //
-// Step C1 handles ink drops only. Combs, strokes and waits are added one at a time.
+// Handles ink drops and combs so far. Strokes and waits are added one at a time.
 
 layout(local_size_x = 8, local_size_y = 8) in;   // one workgroup = 8 x 8 pixels
 
@@ -15,8 +15,8 @@ struct Event {
     uint flags;
     uint pad0;
     uint pad1;
-    vec4 p0;      // DROP: xy = center, z = radius
-    vec4 p1;
+    vec4 p0;      // DROP: xy = center, z = radius | COMB: xy = origin, zw = direction (length 1)
+    vec4 p1;      // COMB: x = tine spacing, y = number of tines, z = tine radius eps
     vec4 color;   // DROP: rgb = ink color
     vec4 aabb;
 };
@@ -33,6 +33,46 @@ layout(push_constant) uniform Push {
     vec4 baseColor;     // paper color, rgb
     uint eventCount;
 } pc;
+
+// ---- Combs: the 1D drift of one tine (Mixwell App. B; xi_series in mixwell_ref.py) ----
+// A tine of radius eps moving along a straight line drags nearby paint along that line.
+// How far depends only on eta = (distance to the line) / eps. The exact answer uses
+// elliptic integrals (eq. 15); the paper fits it with three pieces: near the line (with
+// a log), in between (a ratio of polynomials) and far away (a power series in 1/y).
+// The polynomials are written in Horner form, a + y*(b + y*(c + ...)): fewer operations
+// and less rounding than computing each power separately. Same values as the Python.
+const float PI = 3.14159265358979;
+const float Y_NEAR = 0.8220844420096408;
+const float Y_FAR = 6.50416858646776;
+const float DELTA = 0.002;   // softens the log singularity right on the tine's path
+
+float xiNear(float y) {
+    float y2 = y * y;
+    float a = -0.039720771 + y2 * (-0.16369764 + y2 * (0.0076619254 + y2 * (-0.00096477622 + y2 * 0.00015811568)));
+    float b = 0.5 + y2 * (0.09375 + y2 * (-0.0073242188 + y2 * (0.0010681152 + y2 * -0.00018775463)));
+    return a + b * log(y);
+}
+
+float xiMid(float y) {
+    float g = y - 2.3;
+    float num = -0.0413839 + g * (-0.0937878 + g * (-0.043355 + g * (-0.0068946 + g * (1.77539e-6 + g * -1.01973e-7))));
+    float den = 1.0 + g * (3.26035 + g * (3.66495 + g * (2.08615 + g * (0.665761 + g * (0.115772 + g * 0.00875686)))));
+    return num / den;
+}
+
+float xiFar(float y) {
+    // -pi/256 * (64/y^3 - 192/y^5 + 600/y^7 - 1960/y^9 + 6615/y^11), with u = 1/y^2
+    float u = 1.0 / (y * y);
+    return -PI / 256.0 * u / y * (64.0 + u * (-192.0 + u * (600.0 + u * (-1960.0 + u * 6615.0))));
+}
+
+// Drift for a unit-radius tine at distance eta from its path. Negative: the paint found
+// here came from further back along the tine's direction of motion.
+float xi(float eta) {
+    float y = sqrt(eta * eta + DELTA * DELTA);
+    float x = (y < Y_NEAR) ? xiNear(y) : (y > Y_FAR) ? xiFar(y) : xiMid(y);
+    return 2.0 * x;
+}
 
 void main() {
     ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
@@ -58,6 +98,23 @@ void main() {
             // Outside: the drop pushed this paint outward. Undo it (removal map, App. C):
             // move back toward the center so the drop's area disappears.
             p = center + rel * sqrt(1.0 - radius2 / dist2);
+        } else if (e.type == EVENT_COMB) {
+            // n parallel tines, `spacing` apart, all moving along d. Each drags the paint
+            // along d by eps * xi(distance to its path / eps); the drags simply add up
+            // (Sec. 5.7), all measured at the same point p.
+            vec2 origin = e.p0.xy;
+            vec2 d = e.p0.zw;
+            vec2 across = vec2(-d.y, d.x);              // perpendicular to the motion
+            float spacing = e.p1.x;
+            int tines = int(e.p1.y);
+            float eps = e.p1.z;
+            float side = dot(p - origin, across);       // signed distance from the comb's middle
+            float drift = 0.0;
+            for (int k = 0; k < tines; ++k) {
+                float offset = (float(k) - 0.5 * float(tines - 1)) * spacing;   // where tine k runs
+                drift += eps * xi(abs(side - offset) / eps);
+            }
+            p += drift * d;
         }
     }
     imageStore(outImage, pixel, vec4(color, 1.0));

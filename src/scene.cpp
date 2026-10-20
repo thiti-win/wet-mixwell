@@ -2,6 +2,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include <cmath>
 #include <fstream>
 #include <stdexcept>
 
@@ -35,6 +36,18 @@ Scene loadScene(const std::string& path) {
                 readFloats(e.at("center"), ev.p0, 2);
                 ev.p0[2] = e.at("radius").get<float>();
                 readFloats(e.at("color"), ev.color, 3);
+            } else if (type == "comb") {
+                ev.type = kEventComb;
+                readFloats(e.at("origin"), ev.p0, 2);
+                float dir[2];
+                readFloats(e.at("direction"), dir, 2);
+                float length = std::hypot(dir[0], dir[1]);
+                if (length == 0.0f) throw std::runtime_error("comb direction must not be (0, 0)");
+                ev.p0[2] = dir[0] / length;   // stored with length 1, so the shader needn't normalize
+                ev.p0[3] = dir[1] / length;
+                ev.p1[0] = e.at("spacing").get<float>();
+                ev.p1[1] = static_cast<float>(e.at("tines").get<int>());
+                ev.p1[2] = e.at("eps").get<float>();
             } else {
                 throw std::runtime_error("event type '" + type + "' is not supported yet");
             }
