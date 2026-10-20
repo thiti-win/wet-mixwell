@@ -3,14 +3,14 @@
 Grid-free ink diffusion for real-time Vulkan marbling. Course term project (2110479 Computer
 Graphics), built on *Mixwell* (James and James, ACM TOG 45(4), SIGGRAPH 2026, CC BY 4.0).
 
-Status: Vulkan skeleton done (a compute shader draws a test pattern; GPU timings per pass
-in an on-screen panel). Python reference done. Next: the marbling shader.
+Status: Vulkan skeleton done (GPU timings per pass in an on-screen panel). Marbling shader
+in progress: ink drops work; combs, strokes and diffusion next. Python reference done.
 
 ## Build and run
 
 Requirements: Windows 10/11, a GPU with Vulkan 1.3, the [LunarG Vulkan SDK](https://vulkan.lunarg.com/sdk/home),
 Visual Studio 2022 Build Tools ("Desktop development with C++"), CMake 3.25 or newer.
-GLFW, vk-bootstrap, VMA and Dear ImGui are downloaded automatically by CMake (the first
+GLFW, vk-bootstrap, VMA, Dear ImGui and nlohmann/json are downloaded automatically by CMake (the first
 build takes about 1-2 minutes); shaders are compiled with the SDK's glslc during the build.
 
 One command configures and builds (presets in `CMakePresets.json`):
@@ -26,7 +26,8 @@ Debug builds run with the Vulkan validation layer and synchronization validation
 print the number of validation messages at exit (target: 0). Release builds turn
 validation off.
 
-Options: `--frames N` quits after N frames; `--no-vsync` starts with vsync off. Key **V**
+Options: `--scene FILE` picks the scene (default `scenes/drops.json`, so run from the repo
+folder); `--frames N` quits after N frames; `--no-vsync` starts with vsync off. Key **V**
 or the panel's checkbox toggles vsync. The on-screen panel shows the GPU time of each pass
 (median of the last 300 frames, from GPU timestamp queries); the same numbers are printed
 at exit.
@@ -47,6 +48,7 @@ Timing runs: Release build, vsync off, for example
 ## Python reference
 
 The CPU version the GPU results are checked against. See `reference/README.md`.
+`reference/scene_io.py` loads the same `scenes/*.json` files as the Vulkan app.
 
 ```
 pip install numpy scipy matplotlib
@@ -60,5 +62,6 @@ python reference/run_experiments.py quick
 - [vk-bootstrap](https://github.com/charles-lunarg/vk-bootstrap) 1.4.363: MIT license.
 - [Vulkan Memory Allocator](https://github.com/GPUOpen-LibrariesAndSDKs/VulkanMemoryAllocator) 3.4.0: MIT license.
 - [Dear ImGui](https://github.com/ocornut/imgui) 1.92.9: MIT license.
+- [nlohmann/json](https://github.com/nlohmann/json) 3.12.0: MIT license.
 - Mixwell paper (James and James 2026): CC BY 4.0. The code here is written from the
   paper's equations, not from the authors' code.

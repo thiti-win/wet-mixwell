@@ -1,0 +1,47 @@
+#include "scene.h"
+
+#include <nlohmann/json.hpp>
+
+#include <fstream>
+#include <stdexcept>
+
+using json = nlohmann::json;
+
+namespace {
+// Copies the first n numbers of a JSON array like [0.5, 0.25] into out.
+void readFloats(const json& array, float* out, size_t n) {
+    for (size_t i = 0; i < n; ++i) out[i] = array.at(i).get<float>();
+}
+}  // namespace
+
+Scene loadScene(const std::string& path) {
+    std::ifstream file(path);
+    if (!file) throw std::runtime_error("cannot open scene " + path + " (run from the repo folder, or pass --scene)");
+
+    Scene scene;
+    try {
+        json root = json::parse(file);
+
+        const json& base = root.at("base");
+        if (base.at("type") != "solid") throw std::runtime_error("unknown base type " + base.at("type").dump());
+        readFloats(base.at("color"), scene.baseColor, 3);
+        scene.diffusivity = root.value("diffusivity", 0.0f);
+
+        for (const json& e : root.at("events")) {
+            std::string type = e.at("type");
+            GpuEvent ev;
+            if (type == "drop") {
+                ev.type = kEventDrop;
+                readFloats(e.at("center"), ev.p0, 2);
+                ev.p0[2] = e.at("radius").get<float>();
+                readFloats(e.at("color"), ev.color, 3);
+            } else {
+                throw std::runtime_error("event type '" + type + "' is not supported yet");
+            }
+            scene.events.push_back(ev);
+        }
+    } catch (const json::exception& err) {   // bad syntax, missing key, wrong value type
+        throw std::runtime_error(path + ": " + err.what());
+    }
+    return scene;
+}

@@ -1,23 +1,23 @@
 #include "compute_pass.h"
 
 ComputePass createComputePass(const VkContext& ctx, std::span<const uint32_t> spirv,
-                              const std::vector<VkImageView>& storageImages,
+                              const std::vector<PassResource>& resources,
                               uint32_t pushConstantBytes) {
     VkDevice dev = ctx.device.device;
     ComputePass p;
-    uint32_t count = static_cast<uint32_t>(storageImages.size());
+    uint32_t count = static_cast<uint32_t>(resources.size());
 
-    // 1. Descriptor set layout: binding i is a storage image the compute shader reads/writes.
+    // 1. Descriptor set layout: binding i holds resource i, used by the compute shader.
     std::vector<VkDescriptorSetLayoutBinding> bindings(count);
     for (uint32_t i = 0; i < count; ++i)
-        bindings[i] = {i, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
+        bindings[i] = {i, resources[i].type, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
     VkDescriptorSetLayoutCreateInfo setInfo{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
     setInfo.bindingCount = count;
     setInfo.pBindings = bindings.data();
     check(vkCreateDescriptorSetLayout(dev, &setInfo, nullptr, &p.setLayout), "create descriptor set layout");
 
     // 2. Pipeline layout: that set layout, plus a small block of push constants
-    //    (values we send with every dispatch, like the time).
+    //    (values we send with every dispatch).
     VkPushConstantRange pushRange{VK_SHADER_STAGE_COMPUTE_BIT, 0, pushConstantBytes};
     VkPipelineLayoutCreateInfo layoutInfo{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
     layoutInfo.setLayoutCount = 1;
@@ -43,12 +43,17 @@ ComputePass createComputePass(const VkContext& ctx, std::span<const uint32_t> sp
           "create compute pipeline");
     vkDestroyShaderModule(dev, module, nullptr);
 
-    // 4. Descriptor pool and set, then plug each image view into its binding.
-    VkDescriptorPoolSize poolSize{VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, count};
+    // 4. Descriptor pool (room for exactly our resources) and the set itself.
+    uint32_t imageCount = 0, bufferCount = 0;
+    for (const PassResource& r : resources)
+        (r.type == VK_DESCRIPTOR_TYPE_STORAGE_IMAGE ? imageCount : bufferCount)++;
+    std::vector<VkDescriptorPoolSize> poolSizes;
+    if (imageCount > 0) poolSizes.push_back({VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, imageCount});
+    if (bufferCount > 0) poolSizes.push_back({VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, bufferCount});
     VkDescriptorPoolCreateInfo poolInfo{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
     poolInfo.maxSets = 1;
-    poolInfo.poolSizeCount = 1;
-    poolInfo.pPoolSizes = &poolSize;
+    poolInfo.poolSizeCount = static_cast<uint32_t>(poolSizes.size());
+    poolInfo.pPoolSizes = poolSizes.data();
     check(vkCreateDescriptorPool(dev, &poolInfo, nullptr, &p.pool), "create descriptor pool");
     VkDescriptorSetAllocateInfo allocInfo{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
     allocInfo.descriptorPool = p.pool;
@@ -56,16 +61,23 @@ ComputePass createComputePass(const VkContext& ctx, std::span<const uint32_t> sp
     allocInfo.pSetLayouts = &p.setLayout;
     check(vkAllocateDescriptorSets(dev, &allocInfo, &p.set), "allocate descriptor set");
 
+    // 5. Plug each resource into its binding.
     std::vector<VkDescriptorImageInfo> imageInfos(count);
+    std::vector<VkDescriptorBufferInfo> bufferInfos(count);
     std::vector<VkWriteDescriptorSet> writes(count);
     for (uint32_t i = 0; i < count; ++i) {
-        imageInfos[i] = {VK_NULL_HANDLE, storageImages[i], VK_IMAGE_LAYOUT_GENERAL};
         writes[i] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
         writes[i].dstSet = p.set;
         writes[i].dstBinding = i;
         writes[i].descriptorCount = 1;
-        writes[i].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
-        writes[i].pImageInfo = &imageInfos[i];
+        writes[i].descriptorType = resources[i].type;
+        if (resources[i].type == VK_DESCRIPTOR_TYPE_STORAGE_IMAGE) {
+            imageInfos[i] = {VK_NULL_HANDLE, resources[i].image, VK_IMAGE_LAYOUT_GENERAL};
+            writes[i].pImageInfo = &imageInfos[i];
+        } else {
+            bufferInfos[i] = {resources[i].buffer, 0, VK_WHOLE_SIZE};
+            writes[i].pBufferInfo = &bufferInfos[i];
+        }
     }
     vkUpdateDescriptorSets(dev, count, writes.data(), 0, nullptr);
     return p;

@@ -32,7 +32,11 @@ FetchContent_Declare(imgui                      # on-screen UI panel (MIT licens
     GIT_REPOSITORY https://github.com/ocornut/imgui.git
     GIT_TAG v1.92.9
     GIT_SHALLOW TRUE)
-FetchContent_MakeAvailable(glfw vk-bootstrap vma imgui)
+FetchContent_Declare(json                       # reads the scene files (MIT license)
+    URL https://github.com/nlohmann/json/releases/download/v3.12.0/json.tar.xz
+    URL_HASH SHA256=42f6e95cad6ec532fd372391373363b62a14af6d771056dbfc86160e6dfff7aa
+    DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
+FetchContent_MakeAvailable(glfw vk-bootstrap vma imgui json)
 
 # Dear ImGui has no CMake build of its own: compile its core files and its GLFW
 # (input) and Vulkan (drawing) backends into a small library here.
@@ -51,7 +55,7 @@ target_link_libraries(imgui PUBLIC glfw Vulkan::Vulkan)
 # (build/shaders/<name>.inc) that the C++ code #includes, so the program has no
 # separate shader files to find at runtime.
 set(SHADERS
-    shaders/test_pattern.comp)
+    shaders/walk.comp)
 set(SHADER_OUT_DIR ${CMAKE_BINARY_DIR}/shaders)
 foreach(shader ${SHADERS})
     get_filename_component(name ${shader} NAME)
@@ -72,14 +76,17 @@ add_executable(wet_mixwell
     src/vma.cpp
     src/swapchain.cpp
     src/gpu_image.cpp
+    src/gpu_buffer.cpp
     src/compute_pass.cpp
+    src/scene.cpp
     src/gpu_timer.cpp
     src/renderer.cpp
     src/ui.cpp)
 add_dependencies(wet_mixwell shaders)
 target_include_directories(wet_mixwell PRIVATE ${SHADER_OUT_DIR})
 target_link_libraries(wet_mixwell PRIVATE
-    Vulkan::Vulkan glfw vk-bootstrap::vk-bootstrap GPUOpen::VulkanMemoryAllocator imgui)
+    Vulkan::Vulkan glfw vk-bootstrap::vk-bootstrap GPUOpen::VulkanMemoryAllocator imgui
+    nlohmann_json::nlohmann_json)
 if(MSVC)
     target_compile_options(wet_mixwell PRIVATE /W4)
 endif()

@@ -2,20 +2,26 @@
 
 #include <imgui_impl_vulkan.h>
 
+#include <algorithm>
+#include <iterator>
+
 namespace {
 
-// The compiled test shader, embedded by CMake (glslc output: a list of 32-bit numbers).
-const uint32_t kTestPatternSpirv[] = {
-#include "test_pattern.comp.inc"
+// The compiled walk shader, embedded by CMake (glslc output: a list of 32-bit numbers).
+const uint32_t kWalkSpirv[] = {
+#include "walk.comp.inc"
 };
 
-// Must match the push_constant block in test_pattern.comp.
-struct TestPatternPush {
-    float time;
+// Must match the push_constant block in walk.comp.
+struct WalkPush {
+    float view[4];
+    float baseColor[4];
+    uint32_t eventCount;
 };
+static_assert(sizeof(WalkPush) == 36, "must match the push_constant block in walk.comp");
 
 // The passes we time, in the order they run (same order as the names given to the timer).
-enum Pass : uint32_t { kPassTestPattern, kPassCopyToScreen, kPassUi };
+enum Pass : uint32_t { kPassWalk, kPassCopyToScreen, kPassUi };
 
 VkSemaphore createSemaphore(VkDevice dev) {
     VkSemaphoreCreateInfo info{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
@@ -48,7 +54,7 @@ void transitionImage(VkCommandBuffer cmd, VkImage image, VkImageLayout from, VkI
 
 }  // namespace
 
-Renderer createRenderer(const VkContext& ctx) {
+Renderer createRenderer(const VkContext& ctx, const Scene& scene) {
     VkDevice dev = ctx.device.device;
     Renderer r;
     for (FrameData& f : r.frames) {
@@ -72,15 +78,34 @@ Renderer createRenderer(const VkContext& ctx) {
     // STORAGE: the compute shader writes it. TRANSFER_SRC: we copy it to the swapchain image.
     r.display = createImage(ctx, kRenderSize, VK_FORMAT_R8G8B8A8_UNORM,
                             VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT);
-    r.testPattern = createComputePass(ctx, kTestPatternSpirv, {r.display.view}, sizeof(TestPatternPush));
-    r.timer = createGpuTimer(ctx, {"test pattern", "copy to screen", "UI overlay"}, kFramesInFlight);
+
+    // The event list goes into a storage buffer once, before any frame runs. CPU writes
+    // made before a submit are visible to the GPU work in that submit, so no barrier is
+    // needed. (A buffer can't be empty, so we keep room for at least one event.)
+    r.eventCount = static_cast<uint32_t>(scene.events.size());
+    VkDeviceSize eventBytes = sizeof(GpuEvent) * scene.events.size();
+    r.events = createMappedBuffer(ctx, std::max<VkDeviceSize>(eventBytes, sizeof(GpuEvent)),
+                                  VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+    if (eventBytes > 0) writeBuffer(ctx, r.events, scene.events.data(), eventBytes);
+    std::copy(std::begin(scene.baseColor), std::end(scene.baseColor), r.baseColor);
+
+    // Show the canvas's full height (y from 0 to 1), centered; the width follows the
+    // image's aspect ratio, so the sides show the (infinite) paper beyond the [0,1] square.
+    float halfWidth = 0.5f * static_cast<float>(kRenderSize.width) / static_cast<float>(kRenderSize.height);
+    float view[4] = {0.5f - halfWidth, 0.0f, 0.5f + halfWidth, 1.0f};
+    std::copy(std::begin(view), std::end(view), r.view);
+
+    r.walk = createComputePass(ctx, kWalkSpirv, {storageImage(r.display.view), storageBuffer(r.events.buffer)},
+                               sizeof(WalkPush));
+    r.timer = createGpuTimer(ctx, {"walk", "copy to screen", "UI overlay"}, kFramesInFlight);
     return r;
 }
 
 void destroyRenderer(const VkContext& ctx, Renderer& r) {
     VkDevice dev = ctx.device.device;
     destroyGpuTimer(ctx, r.timer);
-    destroyComputePass(ctx, r.testPattern);
+    destroyComputePass(ctx, r.walk);
+    destroyBuffer(ctx, r.events);
     destroyImage(ctx, r.display);
     for (FrameData& f : r.frames) {
         vkDestroySemaphore(dev, f.imageAcquired, nullptr);
@@ -90,7 +115,7 @@ void destroyRenderer(const VkContext& ctx, Renderer& r) {
     for (VkSemaphore s : r.renderDone) vkDestroySemaphore(dev, s, nullptr);
 }
 
-bool drawFrame(const VkContext& ctx, Swapchain& sc, Renderer& r, float timeSeconds, ImDrawData* ui) {
+bool drawFrame(const VkContext& ctx, Swapchain& sc, Renderer& r, ImDrawData* ui) {
     VkDevice dev = ctx.device.device;
     uint32_t slot = static_cast<uint32_t>(r.frameNumber % kFramesInFlight);
     FrameData& f = r.frames[slot];
@@ -126,15 +151,17 @@ bool drawFrame(const VkContext& ctx, Swapchain& sc, Renderer& r, float timeSecon
                     VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, VK_ACCESS_2_NONE,
                     VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
 
-    // 3b. Run the compute shader once per pixel. Each workgroup covers 8 x 8 pixels
+    // 3b. Run the walk shader once per pixel. Each workgroup covers 8 x 8 pixels
     //     (local_size in the shader), so round the counts up to cover the edges.
-    vkCmdBindPipeline(f.cmd, VK_PIPELINE_BIND_POINT_COMPUTE, r.testPattern.pipeline);
-    vkCmdBindDescriptorSets(f.cmd, VK_PIPELINE_BIND_POINT_COMPUTE, r.testPattern.layout, 0, 1,
-                            &r.testPattern.set, 0, nullptr);
-    TestPatternPush push{timeSeconds};
-    vkCmdPushConstants(f.cmd, r.testPattern.layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(push), &push);
+    vkCmdBindPipeline(f.cmd, VK_PIPELINE_BIND_POINT_COMPUTE, r.walk.pipeline);
+    vkCmdBindDescriptorSets(f.cmd, VK_PIPELINE_BIND_POINT_COMPUTE, r.walk.layout, 0, 1, &r.walk.set, 0, nullptr);
+    WalkPush push{};
+    std::copy(std::begin(r.view), std::end(r.view), push.view);
+    std::copy(std::begin(r.baseColor), std::end(r.baseColor), push.baseColor);
+    push.eventCount = r.eventCount;
+    vkCmdPushConstants(f.cmd, r.walk.layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(push), &push);
     vkCmdDispatch(f.cmd, (kRenderSize.width + 7) / 8, (kRenderSize.height + 7) / 8, 1);
-    timerPassEnd(r.timer, f.cmd, slot, kPassTestPattern);
+    timerPassEnd(r.timer, f.cmd, slot, kPassWalk);
 
     // 3c. The shader's writes must finish before the copy reads the display image.
     transitionImage(f.cmd, r.display.image, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,

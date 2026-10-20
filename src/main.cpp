@@ -1,8 +1,9 @@
 // Wet Mixwell: entry point. Opens a window, connects to the GPU, runs the frame loop.
 //
-// Usage: wet_mixwell [--frames N] [--no-vsync]
-//   --frames N   quit by itself after N frames (prints the GPU timings at exit)
-//   --no-vsync   start with vsync off (needed for timing runs); key V toggles it
+// Usage: wet_mixwell [--scene FILE] [--frames N] [--no-vsync]
+//   --scene FILE  scene to render (default scenes/drops.json, relative to the repo folder)
+//   --frames N    quit by itself after N frames (prints the GPU timings at exit)
+//   --no-vsync    start with vsync off (needed for timing runs); key V toggles it
 #include "renderer.h"
 #include "ui.h"
 
@@ -23,15 +24,20 @@ bool g_toggleVsync = false;     // set when the V key is pressed
 }
 
 int main(int argc, char** argv) {
+    std::string scenePath = "scenes/drops.json";
     long maxFrames = -1;   // -1 = run until the window is closed
     bool vsync = true;
     for (int i = 1; i < argc; ++i) {
-        if (std::strcmp(argv[i], "--frames") == 0 && i + 1 < argc) maxFrames = std::atol(argv[++i]);
+        if (std::strcmp(argv[i], "--scene") == 0 && i + 1 < argc) scenePath = argv[++i];
+        else if (std::strcmp(argv[i], "--frames") == 0 && i + 1 < argc) maxFrames = std::atol(argv[++i]);
         else if (std::strcmp(argv[i], "--no-vsync") == 0) vsync = false;
     }
 
     std::string timings;   // GPU timing summary, printed at exit
     try {
+        Scene scene = loadScene(scenePath);   // first, so a bad file fails before any window opens
+        std::printf("scene: %s (%zu events)\n", scenePath.c_str(), scene.events.size());
+
         if (!glfwInit()) throw std::runtime_error("glfwInit failed");
         glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);   // Vulkan draws, not OpenGL
         GLFWwindow* window = glfwCreateWindow(1280, 720, "Wet Mixwell", nullptr, nullptr);
@@ -45,7 +51,7 @@ int main(int argc, char** argv) {
         int width = 0, height = 0;
         glfwGetFramebufferSize(window, &width, &height);
         Swapchain swapchain = createSwapchain(ctx, width, height, vsync);
-        Renderer renderer = createRenderer(ctx);
+        Renderer renderer = createRenderer(ctx, scene);
         initUi(ctx, window);   // after our GLFW callbacks, so ImGui forwards events to them
 
         // Rebuild the swapchain at the current window size and vsync setting. While
@@ -82,8 +88,7 @@ int main(int argc, char** argv) {
                 rebuildSwapchain();
             }
 
-            bool ok = drawFrame(ctx, swapchain, renderer, static_cast<float>(glfwGetTime()),
-                                ImGui::GetDrawData());
+            bool ok = drawFrame(ctx, swapchain, renderer, ImGui::GetDrawData());
             if (!ok || g_windowResized) {
                 g_windowResized = false;
                 rebuildSwapchain();
