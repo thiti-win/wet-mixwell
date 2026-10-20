@@ -4,7 +4,8 @@ Grid-free ink diffusion for real-time Vulkan marbling. Course term project (2110
 Graphics), built on *Mixwell* (James and James, ACM TOG 45(4), SIGGRAPH 2026, CC BY 4.0).
 
 Status: Vulkan skeleton done (GPU timings per pass in an on-screen panel). Marbling shader
-in progress: ink drops and combs match the Python reference; strokes and diffusion next.
+in progress: ink drops, combs and strokes match the Python reference; smooth edges
+(averaging jittered samples) and diffusion next.
 
 ## Build and run
 
@@ -72,6 +73,15 @@ the difference (PASS when no pixel differs by more than 8-bit rounding, apart fr
 | --- | --- | --- | --- |
 | `drops.json` (6 drops) | 1920x1080 | 0 of 2,073,600 | PASS |
 | `combs.json` (60 drops, Gel-Git comb) | 1920x1080 | 3 of 2,073,600 (edge pixels, 32- vs 64-bit) | PASS |
+| `stroke.json` (6 drops, V-shaped stroke) | 1920x1080 | 0 of 2,073,600 | PASS |
+| `marbling.json` (F1 demo: drops, comb, swirl stroke) | 1920x1080 | 13 of 2,073,600 (isolated pixels in sub-pixel detail) | PASS |
+
+Deliberately broken shaders fail clearly (removal map without its square root: 6.9% of
+pixels; comb drift without its factor 2: 4.4%; Euler instead of the midpoint step in
+Algorithm 1: 1.1%), so these checks catch real math errors.
+
+GPU time of the walk pass (Release, vsync off, 1920x1080, RTX 5070 Laptop): `combs.json`
+0.63 ms, `stroke.json` 0.34 ms, `marbling.json` 1.89 ms.
 
 Generated scenes (`combs.json`, ...) come from `python tools/make_scenes.py`, which uses the
 same helpers as the reference figures.

@@ -48,6 +48,21 @@ Scene loadScene(const std::string& path) {
                 ev.p1[0] = e.at("spacing").get<float>();
                 ev.p1[1] = static_cast<float>(e.at("tines").get<int>());
                 ev.p1[2] = e.at("eps").get<float>();
+            } else if (type == "stroke") {
+                // A freehand stroke is a polyline. Each straight piece becomes one SEGMENT
+                // event, in drawing order, so the walk undoes the last piece first.
+                const json& points = e.at("points");
+                if (points.size() < 2) throw std::runtime_error("a stroke needs at least 2 points");
+                float eps = e.at("eps").get<float>();
+                for (size_t i = 0; i + 1 < points.size(); ++i) {
+                    GpuEvent segment;
+                    segment.type = kEventSegment;
+                    readFloats(points[i], segment.p0, 2);         // a: where this piece starts
+                    readFloats(points[i + 1], segment.p0 + 2, 2); // b: where it ends
+                    segment.p1[2] = eps;
+                    scene.events.push_back(segment);
+                }
+                continue;   // the segments are already added
             } else {
                 throw std::runtime_error("event type '" + type + "' is not supported yet");
             }

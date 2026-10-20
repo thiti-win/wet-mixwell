@@ -5,7 +5,7 @@
 // If the walk lands inside an ink drop, the pixel shows that drop's ink; if it gets
 // through every event, it shows the base paper color.
 //
-// Handles ink drops and combs so far. Strokes and waits are added one at a time.
+// Handles ink drops, combs and strokes so far. Waits (diffusion) come next.
 
 layout(local_size_x = 8, local_size_y = 8) in;   // one workgroup = 8 x 8 pixels
 
@@ -16,7 +16,8 @@ struct Event {
     uint pad0;
     uint pad1;
     vec4 p0;      // DROP: xy = center, z = radius | COMB: xy = origin, zw = direction (length 1)
-    vec4 p1;      // COMB: x = tine spacing, y = number of tines, z = tine radius eps
+                  // SEGMENT: xy = start a, zw = end b
+    vec4 p1;      // COMB: x = tine spacing, y = number of tines, z = eps | SEGMENT: z = eps
     vec4 color;   // DROP: rgb = ink color
     vec4 aabb;
 };
@@ -74,6 +75,59 @@ float xi(float eta) {
     return 2.0 * x;
 }
 
+// ---- Strokes: brush kernel + Algorithm 1 (Mixwell Sec. 4-5; rd_segment in mixwell_ref.py) ----
+const float STROKE_ALPHA = 0.1;      // step size: the tip moves alpha * max(eps, |r|) per step
+const float STROKE_CUTOFF = 20.0;    // no drift beyond 20 eps from a segment (paper: 10; see HANDOFF)
+const int STROKE_MAX_STEPS = 2048;   // safety cap, so a bad input can't hang the GPU
+
+// The brush kernel in the tip's frame (eqs. 25-27): when the tip moves by v, paint at
+// offset r from the tip moves by K v = (A - 1) v + B r (r . v) relative to the tip.
+// Plain algebra: A - 1 = -|r|(|r|^2 + 2 eps^2) / r_eps^3, B = eps^2 / (|r| r_eps^3),
+// with r_eps = sqrt(|r|^2 + eps^2).
+vec2 kernel(vec2 r, vec2 v, float eps) {
+    float rn = length(r);
+    float rEps = sqrt(rn * rn + eps * eps);
+    float rEps3 = rEps * rEps * rEps;
+    float aMinus1 = -rn * (rn * rn + 2.0 * eps * eps) / rEps3;
+    float b = eps * eps / (max(rn, 1e-12) * rEps3);   // B r (r.v) still goes to 0 as r -> 0
+    return aMinus1 * v + (b * dot(r, v)) * r;
+}
+
+float distanceToSegment(vec2 p, vec2 a, vec2 b) {
+    vec2 ab = b - a;
+    float t = clamp(dot(p - a, ab) / dot(ab, ab), 0.0, 1.0);   // closest point is a + t (b - a)
+    return length(p - (a + t * ab));
+}
+
+// Where was the paint now at p before a tip of radius eps was dragged from a to b?
+vec2 undoSegment(vec2 p, vec2 a, vec2 b, float eps) {
+    float segmentLength = length(b - a);
+    if (segmentLength == 0.0) return p;
+
+    // Localization (Sec. 5.4.2): far from the segment the drift is set to zero, faded out
+    // smoothly over the last 25% of the cutoff distance. Far points also skip all the work.
+    float maxDistance = STROKE_CUTOFF * eps;
+    float distance = distanceToSegment(p, a, b);
+    if (distance >= maxDistance) return p;
+    float weight = 1.0 - smoothstep(0.75 * maxDistance, maxDistance, distance);
+
+    // Algorithm 1: run the tip backward from b to a in small steps, carrying the paint
+    // along. r is the paint's position relative to the tip. Steps are short near the tip,
+    // where the flow changes quickly, and longer far away.
+    vec2 back = (a - b) / segmentLength;   // direction the tip moves when run backward
+    vec2 r = p - b;
+    float remaining = segmentLength;
+    for (int i = 0; i < STROKE_MAX_STEPS && remaining > 0.0; ++i) {
+        float stepLength = min(remaining, STROKE_ALPHA * max(eps, length(r)));
+        vec2 dx = stepLength * back;
+        vec2 rMid = r + 0.5 * kernel(r, dx, eps);   // look half a step ahead (midpoint method)...
+        r += kernel(rMid, dx, eps);                  // ...and take the full step with the flow there
+        remaining -= stepLength;
+    }
+    vec2 tip = b + (segmentLength - remaining) * back;   // = a, unless the step cap was hit
+    return p + weight * ((tip + r) - p);
+}
+
 void main() {
     ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
     ivec2 size = imageSize(outImage);
@@ -115,6 +169,10 @@ void main() {
                 drift += eps * xi(abs(side - offset) / eps);
             }
             p += drift * d;
+        } else if (e.type == EVENT_SEGMENT) {
+            // One straight piece of a freehand stroke. A stroke's pieces are stored in
+            // drawing order, so walking backward undoes its last piece first.
+            p = undoSegment(p, e.p0.xy, e.p0.zw, e.p1.z);
         }
     }
     imageStore(outImage, pixel, vec4(color, 1.0));

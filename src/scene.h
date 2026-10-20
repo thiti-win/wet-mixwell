@@ -14,7 +14,8 @@ enum EventType : uint32_t { kEventWait = 0, kEventDrop = 1, kEventComb = 2, kEve
 //   DROP: p0.xy = center, p0.z = radius, color.rgb = ink color
 //   COMB: p0.xy = origin (middle of the comb), p0.zw = direction of motion (length 1),
 //         p1.x = tine spacing, p1.y = number of tines, p1.z = tine radius eps
-// (SEGMENT and WAIT are added in later steps.)
+//   SEGMENT: one straight piece of a stroke: p0.xy = start a, p0.zw = end b, p1.z = eps
+// (WAIT is added in a later step.)
 struct GpuEvent {
     uint32_t type = 0, flags = 0, pad0 = 0, pad1 = 0;   // pads keep p0 at byte 16
     float p0[4] = {};
