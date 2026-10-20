@@ -1,5 +1,7 @@
 # Wet Mixwell: builds the Vulkan app.
-cmake_minimum_required(VERSION 3.24)
+# One-command build (configure + build, see CMakePresets.json):
+#   cmake --workflow --preset release      (or: debug)
+cmake_minimum_required(VERSION 3.25)
 project(WetMixwell LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)

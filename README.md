@@ -3,25 +3,28 @@
 Grid-free ink diffusion for real-time Vulkan marbling. Course term project (2110479 Computer
 Graphics), built on *Mixwell* (James and James, ACM TOG 45(4), SIGGRAPH 2026, CC BY 4.0).
 
-Status: Vulkan skeleton in progress (a compute shader draws a test pattern to the window).
-Python reference done.
+Status: Vulkan skeleton done (a compute shader draws a test pattern; GPU timings per pass
+in an on-screen panel). Python reference done. Next: the marbling shader.
 
 ## Build and run
 
 Requirements: Windows 10/11, a GPU with Vulkan 1.3, the [LunarG Vulkan SDK](https://vulkan.lunarg.com/sdk/home),
-Visual Studio 2022 Build Tools ("Desktop development with C++"), CMake 3.24 or newer.
-GLFW, vk-bootstrap, VMA and Dear ImGui are downloaded automatically by CMake; shaders are
-compiled with the SDK's glslc during the build.
+Visual Studio 2022 Build Tools ("Desktop development with C++"), CMake 3.25 or newer.
+GLFW, vk-bootstrap, VMA and Dear ImGui are downloaded automatically by CMake (the first
+build takes about 1-2 minutes); shaders are compiled with the SDK's glslc during the build.
+
+One command configures and builds (presets in `CMakePresets.json`):
 
 ```
-cmake -S . -B build
-cmake --build build --config Debug
-build\Debug\wet_mixwell.exe
+cmake --workflow --preset release
+build\Release\wet_mixwell.exe
 ```
+
+For development, `cmake --workflow --preset debug` builds `build\Debug\wet_mixwell.exe`.
 
 Debug builds run with the Vulkan validation layer and synchronization validation on and
-print the number of validation messages at exit (target: 0). Release builds
-(`--config Release`) turn validation off.
+print the number of validation messages at exit (target: 0). Release builds turn
+validation off.
 
 Options: `--frames N` quits after N frames; `--no-vsync` starts with vsync off. Key **V**
 or the panel's checkbox toggles vsync. The on-screen panel shows the GPU time of each pass
