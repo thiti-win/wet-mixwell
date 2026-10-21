@@ -30,22 +30,26 @@ struct Renderer {
     FrameData frames[kFramesInFlight];
     std::vector<VkSemaphore> renderDone;   // GPU -> GPU: "image drawn, may be shown"; one per swapchain image
     VkExtent2D renderSize{};   // pixels computed per frame
-    GpuImage display;          // what the walk shader draws into (RGBA, renderSize)
+    GpuImage accum;            // running sum of samples (RGBA float: rgb = colors, a = count)
+    GpuImage display;          // the average, 8 bits per channel, copied to the screen
     GpuBuffer events;          // the scene's events, read by the walk shader
     uint32_t eventCount = 0;
     float baseColor[4] = {};   // paper color
     float view[4] = {};        // canvas area shown in the image: x0, y0, x1, y1
-    ComputePass walk;          // the backward walk (shaders/walk.comp)
+    ComputePass walk;          // the backward walk, one sample per pixel (shaders/walk.comp)
+    ComputePass resolve;       // sum / count -> display image (shaders/resolve.comp)
     GpuTimer timer;            // GPU time of each pass
+    uint32_t sampleCount = 0;  // samples summed in accum since the last reset
     uint64_t frameNumber = 0;
 };
 
 Renderer createRenderer(const VkContext& ctx, const Scene& scene, VkExtent2D renderSize);
 void destroyRenderer(const VkContext& ctx, Renderer& r);
 
-// Copies the display image back to the CPU and writes it to a NumPy .npy file
-// (height x width x 4 bytes, RGBA). Call after at least one frame, with the GPU idle.
-void saveDisplayImage(const VkContext& ctx, const Renderer& r, const std::string& path);
+// Copies the accumulated image back to the CPU and writes the average (sum / count) to a
+// NumPy .npy file: height x width x 3 float32 RGB. Call after at least one frame, with
+// the GPU idle.
+void saveImage(const VkContext& ctx, const Renderer& r, const std::string& path);
 
 struct ImDrawData;   // the UI panel's triangles, made by ImGui::Render()
 

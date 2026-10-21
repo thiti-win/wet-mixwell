@@ -2,8 +2,12 @@
 // The backward walk (Mixwell Sec. 5.2; `walk_back` in reference/mixwell_ref.py).
 // For each pixel: start at its position on the canvas and undo the events from the
 // newest to the oldest, asking "where was this bit of paint before that event?".
-// If the walk lands inside an ink drop, the pixel shows that drop's ink; if it gets
-// through every event, it shows the base paper color.
+// If the walk lands inside an ink drop, the sample gets that drop's ink; if it gets
+// through every event, it gets the base paper color.
+//
+// Each frame adds one sample per pixel, at a small offset inside the pixel that changes
+// every frame (the R2 sequence, Sec. 6.1). The samples are summed in the accumulation
+// image; resolve.comp divides by their count. The average gives smooth edges.
 //
 // Handles ink drops, combs and strokes so far. Waits (diffusion) come next.
 
@@ -26,13 +30,15 @@ const uint EVENT_DROP = 1u;
 const uint EVENT_COMB = 2u;
 const uint EVENT_SEGMENT = 3u;
 
-layout(binding = 0, rgba8) uniform writeonly image2D outImage;     // the display image
+layout(binding = 0, rgba32f) uniform image2D accumImage;   // running sum: rgb = colors, a = sample count
 layout(std430, binding = 1) readonly buffer EventList { Event events[]; };
 
 layout(push_constant) uniform Push {
     vec4 view;          // the canvas area the image shows: x0, y0 (top-left), x1, y1 (bottom-right)
     vec4 baseColor;     // paper color, rgb
+    vec2 jitter;        // where inside each pixel this frame's sample goes (0..1, 0..1)
     uint eventCount;
+    uint sampleIndex;   // 1 for the first sample after a reset, then 2, 3, ...
 } pc;
 
 // ---- Combs: the 1D drift of one tine (Mixwell App. B; xi_series in mixwell_ref.py) ----
@@ -128,16 +134,8 @@ vec2 undoSegment(vec2 p, vec2 a, vec2 b, float eps) {
     return p + weight * ((tip + r) - p);
 }
 
-void main() {
-    ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
-    ivec2 size = imageSize(outImage);
-    if (pixel.x >= size.x || pixel.y >= size.y) return;   // the last workgroups stick out past the edge
-
-    // Canvas position of this pixel's center. Canvas y grows downward, like image rows.
-    vec2 uv = (vec2(pixel) + 0.5) / vec2(size);
-    vec2 p = mix(pc.view.xy, pc.view.zw, uv);
-
-    vec3 color = pc.baseColor.rgb;
+// One sample: the color of the paint now at canvas point p.
+vec3 walkBack(vec2 p) {
     for (int i = int(pc.eventCount) - 1; i >= 0; --i) {   // newest event first
         Event e = events[i];
         if (e.type == EVENT_DROP) {
@@ -145,10 +143,7 @@ void main() {
             float radius2 = e.p0.z * e.p0.z;
             vec2 rel = p - center;
             float dist2 = dot(rel, rel);
-            if (dist2 < radius2) {          // inside the drop: this paint is the drop's ink
-                color = e.color.rgb;
-                break;
-            }
+            if (dist2 < radius2) return e.color.rgb;   // inside the drop: this paint is its ink
             // Outside: the drop pushed this paint outward. Undo it (removal map, App. C):
             // move back toward the center so the drop's area disappears.
             p = center + rel * sqrt(1.0 - radius2 / dist2);
@@ -175,5 +170,21 @@ void main() {
             p = undoSegment(p, e.p0.xy, e.p0.zw, e.p1.z);
         }
     }
-    imageStore(outImage, pixel, vec4(color, 1.0));
+    return pc.baseColor.rgb;   // through every event without meeting ink: paper
+}
+
+void main() {
+    ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 size = imageSize(accumImage);
+    if (pixel.x >= size.x || pixel.y >= size.y) return;   // the last workgroups stick out past the edge
+
+    // Canvas position of this frame's sample in this pixel. Canvas y grows downward,
+    // like image rows.
+    vec2 uv = (vec2(pixel) + pc.jitter) / vec2(size);
+    vec3 color = walkBack(mix(pc.view.xy, pc.view.zw, uv));
+
+    // Add the sample to the running sum (alpha counts the samples). The first sample
+    // after a reset replaces whatever was there, so no separate clear is needed.
+    vec4 sum = (pc.sampleIndex == 1u) ? vec4(0.0) : imageLoad(accumImage, pixel);
+    imageStore(accumImage, pixel, sum + vec4(color, 1.0));
 }

@@ -55,7 +55,8 @@ target_link_libraries(imgui PUBLIC glfw Vulkan::Vulkan)
 # (build/shaders/<name>.inc) that the C++ code #includes, so the program has no
 # separate shader files to find at runtime.
 set(SHADERS
-    shaders/walk.comp)
+    shaders/walk.comp
+    shaders/resolve.comp)
 set(SHADER_OUT_DIR ${CMAKE_BINARY_DIR}/shaders)
 foreach(shader ${SHADERS})
     get_filename_component(name ${shader} NAME)

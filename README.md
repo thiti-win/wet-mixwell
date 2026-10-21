@@ -3,9 +3,9 @@
 Grid-free ink diffusion for real-time Vulkan marbling. Course term project (2110479 Computer
 Graphics), built on *Mixwell* (James and James, ACM TOG 45(4), SIGGRAPH 2026, CC BY 4.0).
 
-Status: Vulkan skeleton done (GPU timings per pass in an on-screen panel). Marbling shader
-in progress: ink drops, combs and strokes match the Python reference; smooth edges
-(averaging jittered samples) and diffusion next.
+Status: Vulkan skeleton done (GPU timings per pass in an on-screen panel). Marbling on the
+GPU matches the Python reference (ink drops, combs, strokes, smooth edges from averaging
+jittered samples). Next: ink diffusion.
 
 ## Build and run
 
@@ -61,27 +61,36 @@ python reference/run_experiments.py quick
 ## Checking the GPU against Python
 
 ```
-python tools/compare.py scenes/drops.json [--size 960 540]
+python tools/compare.py scenes/marbling.json [--size 960 540] [--spp 4]
 ```
 
-Runs the app with `--save`, computes the same pixels with the Python reference, and prints
-the difference (PASS when no pixel differs by more than 8-bit rounding, apart from at most
-0.01% of pixels lying exactly on an edge). A GPU | Python | difference figure goes to
+Runs the app for `spp` frames with `--save` (one jittered sample per pixel per frame,
+averaged in 32-bit floats), renders the same scene, view, size and samples with the Python
+reference's `render()` (same R2 jitter sequence), and prints the difference. A pixel counts
+as different if it is off by more than 1e-4; PASS allows a few such pixels (3e-5 of all
+samples) because a sample lying almost exactly on a color edge can land on either side in
+32-bit (GPU) vs 64-bit (Python) arithmetic. A GPU | Python | difference figure goes to
 `build/compare/`.
 
-| Scene | Size | Pixels beyond 8-bit rounding | Result |
+| Scene (960x540, 4 samples per pixel) | Pixels off by > 1e-4 | Mean error | Result |
 | --- | --- | --- | --- |
-| `drops.json` (6 drops) | 1920x1080 | 0 of 2,073,600 | PASS |
-| `combs.json` (60 drops, Gel-Git comb) | 1920x1080 | 3 of 2,073,600 (edge pixels, 32- vs 64-bit) | PASS |
-| `stroke.json` (6 drops, V-shaped stroke) | 1920x1080 | 0 of 2,073,600 | PASS |
-| `marbling.json` (F1 demo: drops, comb, swirl stroke) | 1920x1080 | 13 of 2,073,600 (isolated pixels in sub-pixel detail) | PASS |
+| `drops.json` (6 drops) | 1 of 518,400 | 1.7e-7 | PASS |
+| `combs.json` (60 drops, Gel-Git comb) | 4 of 518,400 | 1.4e-6 | PASS |
+| `stroke.json` (6 drops, V-shaped stroke) | 1 of 518,400 | 4.4e-7 | PASS |
+| `marbling.json` (F1 demo: drops, comb, swirl stroke) | 16 of 518,400 | 5.3e-6 | PASS |
 
-Deliberately broken shaders fail clearly (removal map without its square root: 6.9% of
-pixels; comb drift without its factor 2: 4.4%; Euler instead of the midpoint step in
-Algorithm 1: 1.1%), so these checks catch real math errors.
+Deliberately broken shaders fail clearly (removal map without its square root, comb drift
+without its factor 2, Euler instead of the midpoint step in Algorithm 1, sample positions
+off by one in the R2 sequence), so these checks catch real errors.
 
-GPU time of the walk pass (Release, vsync off, 1920x1080, RTX 5070 Laptop): `combs.json`
-0.63 ms, `stroke.json` 0.34 ms, `marbling.json` 1.89 ms.
+GPU time per frame (one sample per pixel; Release, vsync off, 1920x1080, RTX 5070 Laptop):
+
+| Scene | walk | resolve |
+| --- | --- | --- |
+| `drops.json` | 0.07 ms | 0.03 ms |
+| `combs.json` | 0.66 ms | 0.03 ms |
+| `stroke.json` | 0.36 ms | 0.03 ms |
+| `marbling.json` | 1.92 ms | 0.03 ms |
 
 Generated scenes (`combs.json`, ...) come from `python tools/make_scenes.py`, which uses the
 same helpers as the reference figures.

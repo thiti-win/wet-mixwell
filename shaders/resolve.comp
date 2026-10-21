@@ -1,0 +1,17 @@
+#version 460
+// Resolve: turn the accumulation image (a running sum of samples) into the picture we
+// show. Average = sum of colors / number of samples (stored in alpha by walk.comp).
+
+layout(local_size_x = 8, local_size_y = 8) in;   // one workgroup = 8 x 8 pixels
+
+layout(binding = 0, rgba32f) uniform readonly image2D accumImage;   // rgb = sum of colors, a = count
+layout(binding = 1, rgba8) uniform writeonly image2D displayImage;  // 8 bits per channel, for the screen
+
+void main() {
+    ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 size = imageSize(displayImage);
+    if (pixel.x >= size.x || pixel.y >= size.y) return;
+
+    vec4 sum = imageLoad(accumImage, pixel);
+    imageStore(displayImage, pixel, vec4(sum.rgb / max(sum.a, 1.0), 1.0));
+}

@@ -5,25 +5,39 @@
 #include <imgui_impl_vulkan.h>
 
 #include <algorithm>
+#include <cmath>
 #include <iterator>
 
 namespace {
 
-// The compiled walk shader, embedded by CMake (glslc output: a list of 32-bit numbers).
+// The compiled shaders, embedded by CMake (glslc output: a list of 32-bit numbers).
 const uint32_t kWalkSpirv[] = {
 #include "walk.comp.inc"
+};
+const uint32_t kResolveSpirv[] = {
+#include "resolve.comp.inc"
 };
 
 // Must match the push_constant block in walk.comp.
 struct WalkPush {
     float view[4];
     float baseColor[4];
+    float jitter[2];
     uint32_t eventCount;
+    uint32_t sampleIndex;
 };
-static_assert(sizeof(WalkPush) == 36, "must match the push_constant block in walk.comp");
+static_assert(sizeof(WalkPush) == 48, "must match the push_constant block in walk.comp");
 
 // The passes we time, in the order they run (same order as the names given to the timer).
-enum Pass : uint32_t { kPassWalk, kPassCopyToScreen, kPassUi };
+enum Pass : uint32_t { kPassWalk, kPassResolve, kPassCopyToScreen, kPassUi };
+
+// Where inside every pixel sample s (= 1, 2, 3, ...) goes: the R2 sequence (Mixwell Sec. 6.1),
+// exactly as render() in the Python reference. Computed in double precision, because in
+// 32-bit floats s * 0.7548... loses its fractional digits once s gets large.
+void r2Jitter(uint32_t s, float out[2]) {
+    out[0] = static_cast<float>(std::fmod(0.5 + s * 0.7548776662466927, 1.0));
+    out[1] = static_cast<float>(std::fmod(0.5 + s * 0.5698402909980532, 1.0));
+}
 
 VkSemaphore createSemaphore(VkDevice dev) {
     VkSemaphoreCreateInfo info{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
@@ -77,9 +91,12 @@ Renderer createRenderer(const VkContext& ctx, const Scene& scene, VkExtent2D ren
         f.imageAcquired = createSemaphore(dev);
     }
 
-    // STORAGE: the compute shader writes it. TRANSFER_SRC: we copy it to the swapchain
-    // image, and to a buffer when saving it.
+    // accum: 32-bit floats, so summing thousands of samples stays exact; STORAGE: shaders
+    // read and write it; TRANSFER_SRC: copied to a buffer when saving.
+    // display: 8 bits per channel; written by resolve, copied (TRANSFER_SRC) to the screen.
     r.renderSize = renderSize;
+    r.accum = createImage(ctx, r.renderSize, VK_FORMAT_R32G32B32A32_SFLOAT,
+                          VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT);
     r.display = createImage(ctx, r.renderSize, VK_FORMAT_R8G8B8A8_UNORM,
                             VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT);
 
@@ -99,17 +116,19 @@ Renderer createRenderer(const VkContext& ctx, const Scene& scene, VkExtent2D ren
     float view[4] = {0.5f - halfWidth, 0.0f, 0.5f + halfWidth, 1.0f};
     std::copy(std::begin(view), std::end(view), r.view);
 
-    r.walk = createComputePass(ctx, kWalkSpirv, {storageImage(r.display.view), storageBuffer(r.events.buffer)},
+    r.walk = createComputePass(ctx, kWalkSpirv, {storageImage(r.accum.view), storageBuffer(r.events.buffer)},
                                sizeof(WalkPush));
-    r.timer = createGpuTimer(ctx, {"walk", "copy to screen", "UI overlay"}, kFramesInFlight);
+    r.resolve = createComputePass(ctx, kResolveSpirv, {storageImage(r.accum.view), storageImage(r.display.view)}, 0);
+    r.timer = createGpuTimer(ctx, {"walk", "resolve", "copy to screen", "UI overlay"}, kFramesInFlight);
     return r;
 }
 
-void saveDisplayImage(const VkContext& ctx, const Renderer& r, const std::string& path) {
-    if (r.frameNumber == 0) throw std::runtime_error("saveDisplayImage: no frame has been drawn yet");
+void saveImage(const VkContext& ctx, const Renderer& r, const std::string& path) {
+    if (r.sampleCount == 0) throw std::runtime_error("saveImage: no sample has been rendered yet");
     VkDevice dev = ctx.device.device;
     uint32_t width = r.renderSize.width, height = r.renderSize.height;
-    VkDeviceSize bytes = VkDeviceSize(width) * height * 4;   // RGBA, one byte per channel
+    size_t pixels = size_t(width) * height;
+    VkDeviceSize bytes = pixels * 4 * sizeof(float);   // RGBA, one 32-bit float per channel
     GpuBuffer readback = createMappedBuffer(ctx, bytes, VK_BUFFER_USAGE_TRANSFER_DST_BIT, CpuAccess::Read);
 
     // A one-off command buffer, from its own small pool.
@@ -128,15 +147,19 @@ void saveDisplayImage(const VkContext& ctx, const Renderer& r, const std::string
     begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
     check(vkBeginCommandBuffer(cmd, &begin), "begin command buffer");
 
-    // 1. Copy the image into the buffer, rows one after another. After a frame the display
-    //    image is already in TRANSFER_SRC layout (step 3c), and that barrier already made
-    //    the shader's writes visible to copies, so no barrier is needed before this one.
+    // 1. The walk's last writes to the accumulation image must be visible to the copy. The
+    //    image stays in GENERAL (a copy may read from it), so no layout change is needed.
+    transitionImage(cmd, r.accum.image, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL,
+                    VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
+                    VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_READ_BIT);
+
+    // 2. Copy the image into the buffer, rows one after another.
     VkBufferImageCopy region{};
     region.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
     region.imageExtent = {width, height, 1};
-    vkCmdCopyImageToBuffer(cmd, r.display.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, readback.buffer, 1, &region);
+    vkCmdCopyImageToBuffer(cmd, r.accum.image, VK_IMAGE_LAYOUT_GENERAL, readback.buffer, 1, &region);
 
-    // 2. The copy's writes must be visible to the CPU ("host") before it reads them.
+    // 3. The copy's writes must be visible to the CPU ("host") before it reads them.
     VkBufferMemoryBarrier2 toHost{VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2};
     toHost.srcStageMask = VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT;
     toHost.srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
@@ -152,7 +175,7 @@ void saveDisplayImage(const VkContext& ctx, const Renderer& r, const std::string
     vkCmdPipelineBarrier2(cmd, &dep);
     check(vkEndCommandBuffer(cmd), "end command buffer");
 
-    // 3. Submit, wait until the GPU is done, then write the bytes to the file.
+    // 4. Submit and wait until the GPU is done.
     VkCommandBufferSubmitInfo cmdInfo{VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO};
     cmdInfo.commandBuffer = cmd;
     VkSubmitInfo2 submit{VK_STRUCTURE_TYPE_SUBMIT_INFO_2};
@@ -160,7 +183,13 @@ void saveDisplayImage(const VkContext& ctx, const Renderer& r, const std::string
     submit.pCommandBufferInfos = &cmdInfo;
     check(vkQueueSubmit2(ctx.queue, 1, &submit, VK_NULL_HANDLE), "submit readback");
     check(vkQueueWaitIdle(ctx.queue), "wait for readback");
-    writeNpy(path, readBuffer(ctx, readback), "|u1", 1, {height, width, 4});
+
+    // 5. Average = sum / count (alpha holds the count), then write it as float32 RGB.
+    const float* sum = static_cast<const float*>(readBuffer(ctx, readback));
+    std::vector<float> average(pixels * 3);
+    for (size_t i = 0; i < pixels; ++i)
+        for (size_t c = 0; c < 3; ++c) average[i * 3 + c] = sum[i * 4 + c] / sum[i * 4 + 3];
+    writeNpy(path, average.data(), "<f4", sizeof(float), {height, width, 3});
 
     vkDestroyCommandPool(dev, pool, nullptr);
     destroyBuffer(ctx, readback);
@@ -169,9 +198,11 @@ void saveDisplayImage(const VkContext& ctx, const Renderer& r, const std::string
 void destroyRenderer(const VkContext& ctx, Renderer& r) {
     VkDevice dev = ctx.device.device;
     destroyGpuTimer(ctx, r.timer);
+    destroyComputePass(ctx, r.resolve);
     destroyComputePass(ctx, r.walk);
     destroyBuffer(ctx, r.events);
     destroyImage(ctx, r.display);
+    destroyImage(ctx, r.accum);
     for (FrameData& f : r.frames) {
         vkDestroySemaphore(dev, f.imageAcquired, nullptr);
         vkDestroyFence(dev, f.done, nullptr);
@@ -210,35 +241,58 @@ bool drawFrame(const VkContext& ctx, Swapchain& sc, Renderer& r, ImDrawData* ui)
     check(vkBeginCommandBuffer(f.cmd, &begin), "begin command buffer");
     timerFrameStart(r.timer, f.cmd, slot);
 
-    // 3a. Display image: make it ready for the shader to write. Old contents don't matter
-    //     (UNDEFINED), but last frame's copy must have finished reading it first.
-    transitionImage(f.cmd, r.display.image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL,
-                    VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, VK_ACCESS_2_NONE,
-                    VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
+    // 3a. Accumulation image: this frame's walk adds to what the previous frame's walk wrote
+    //     (and the previous resolve read), so that work must finish first. It was compute
+    //     work, so this barrier doesn't make the walk wait for the swapchain image. For the
+    //     first sample after a reset, the old contents don't matter (UNDEFINED).
+    uint32_t sampleIndex = r.sampleCount + 1;
+    transitionImage(f.cmd, r.accum.image, sampleIndex == 1 ? VK_IMAGE_LAYOUT_UNDEFINED : VK_IMAGE_LAYOUT_GENERAL,
+                    VK_IMAGE_LAYOUT_GENERAL,
+                    VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
+                    VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                    VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
 
-    // 3b. Run the walk shader once per pixel. Each workgroup covers 8 x 8 pixels
-    //     (local_size in the shader), so round the counts up to cover the edges.
+    // 3b. Walk: one new sample per pixel, added to the sum. Each workgroup covers 8 x 8
+    //     pixels (local_size in the shader), so round the counts up to cover the edges.
     vkCmdBindPipeline(f.cmd, VK_PIPELINE_BIND_POINT_COMPUTE, r.walk.pipeline);
     vkCmdBindDescriptorSets(f.cmd, VK_PIPELINE_BIND_POINT_COMPUTE, r.walk.layout, 0, 1, &r.walk.set, 0, nullptr);
     WalkPush push{};
     std::copy(std::begin(r.view), std::end(r.view), push.view);
     std::copy(std::begin(r.baseColor), std::end(r.baseColor), push.baseColor);
+    r2Jitter(sampleIndex, push.jitter);
     push.eventCount = r.eventCount;
+    push.sampleIndex = sampleIndex;
     vkCmdPushConstants(f.cmd, r.walk.layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(push), &push);
-    vkCmdDispatch(f.cmd, (r.renderSize.width + 7) / 8, (r.renderSize.height + 7) / 8, 1);
+    uint32_t groupsX = (r.renderSize.width + 7) / 8, groupsY = (r.renderSize.height + 7) / 8;
+    vkCmdDispatch(f.cmd, groupsX, groupsY, 1);
     timerPassEnd(r.timer, f.cmd, slot, kPassWalk);
+    r.sampleCount = sampleIndex;
 
-    // 3c. The shader's writes must finish before the copy reads the display image.
+    // 3c. Resolve: average = sum / count, into the display image. The walk's writes must
+    //     finish before resolve reads them. The display image's old contents don't matter,
+    //     but last frame's copy must have finished reading it.
+    transitionImage(f.cmd, r.accum.image, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL,
+                    VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
+                    VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
+    transitionImage(f.cmd, r.display.image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL,
+                    VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, VK_ACCESS_2_NONE,
+                    VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
+    vkCmdBindPipeline(f.cmd, VK_PIPELINE_BIND_POINT_COMPUTE, r.resolve.pipeline);
+    vkCmdBindDescriptorSets(f.cmd, VK_PIPELINE_BIND_POINT_COMPUTE, r.resolve.layout, 0, 1, &r.resolve.set, 0, nullptr);
+    vkCmdDispatch(f.cmd, groupsX, groupsY, 1);
+    timerPassEnd(r.timer, f.cmd, slot, kPassResolve);
+
+    // 3d. Resolve's writes must finish before the copy reads the display image.
     transitionImage(f.cmd, r.display.image, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
                     VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
                     VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_READ_BIT);
 
-    // 3d. Swapchain image: old contents don't matter; make it ready to be written.
+    // 3e. Swapchain image: old contents don't matter; make it ready to be written.
     transitionImage(f.cmd, image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
                     VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, VK_ACCESS_2_NONE,
                     VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
 
-    // 3e. Copy display -> swapchain image. A blit can also scale (1920x1080 -> window size,
+    // 3f. Copy display -> swapchain image. A blit can also scale (1920x1080 -> window size,
     //     smoothed with linear filtering) and convert RGBA to the swapchain's BGRA order.
     VkImageBlit region{};
     region.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
@@ -249,7 +303,7 @@ bool drawFrame(const VkContext& ctx, Swapchain& sc, Renderer& r, ImDrawData* ui)
                    VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region, VK_FILTER_LINEAR);
     timerPassEnd(r.timer, f.cmd, slot, kPassCopyToScreen);
 
-    // 3f. UI overlay. The copy must finish before we draw on top of it; the image becomes
+    // 3g. UI overlay. The copy must finish before we draw on top of it; the image becomes
     //     a color attachment (a target that triangles are drawn into).
     transitionImage(f.cmd, image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
                     VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
@@ -270,14 +324,14 @@ bool drawFrame(const VkContext& ctx, Swapchain& sc, Renderer& r, ImDrawData* ui)
     vkCmdEndRendering(f.cmd);
     timerPassEnd(r.timer, f.cmd, slot, kPassUi);
 
-    // 3g. Finish drawing, then make the swapchain image ready to be shown.
+    // 3h. Finish drawing, then make the swapchain image ready to be shown.
     transitionImage(f.cmd, image, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
                     VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
                     VK_PIPELINE_STAGE_2_NONE, VK_ACCESS_2_NONE);
     check(vkEndCommandBuffer(f.cmd), "end command buffer");
 
-    // 4. Submit. Transfer work waits for imageAcquired (the barrier in 3d starts at that
-    //    same stage, so they chain). When all work is done: signal renderDone for the
+    // 4. Submit. Transfer work waits for imageAcquired (the barrier in 3e starts at that
+    //    same stage, so they chain; so does 3c's, so the cheap resolve may wait, the walk not). When all work is done: signal renderDone for the
     //    present step, and the fence for the CPU.
     VkSemaphoreSubmitInfo waitInfo{VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO};
     waitInfo.semaphore = f.imageAcquired;

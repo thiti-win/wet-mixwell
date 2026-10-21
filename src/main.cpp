@@ -4,7 +4,8 @@
 //   --scene FILE  scene to render (default scenes/drops.json, relative to the repo folder)
 //   --size W H    pixels computed per frame (default 1920 1080)
 //   --frames N    quit by itself after N frames (prints the GPU timings at exit)
-//   --save FILE   at exit, save the rendered image as a NumPy .npy file (default: 1 frame)
+//   --save FILE   at exit, save the averaged image (float32 RGB) as a NumPy .npy file
+//                 (default: 1 frame, so 1 sample per pixel; --frames N gives N samples)
 //   --no-vsync    start with vsync off (needed for timing runs); key V toggles it
 #include "renderer.h"
 #include "ui.h"
@@ -111,8 +112,9 @@ int main(int argc, char** argv) {
 
         vkDeviceWaitIdle(ctx.device.device);   // let the GPU finish before saving or destroying anything
         if (!savePath.empty()) {
-            saveDisplayImage(ctx, renderer, savePath);
-            std::printf("saved %ux%u image to %s\n", renderSize.width, renderSize.height, savePath.c_str());
+            saveImage(ctx, renderer, savePath);
+            std::printf("saved %ux%u image, %u samples per pixel, to %s\n", renderSize.width, renderSize.height,
+                        renderer.sampleCount, savePath.c_str());
         }
         if (timerSampleCount(renderer.timer) > 0)   // none when only 1-2 frames ran (still in flight)
             timings = "GPU time per pass, median of " + std::to_string(timerSampleCount(renderer.timer)) +
