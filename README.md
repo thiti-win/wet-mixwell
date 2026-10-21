@@ -5,8 +5,8 @@ Graphics), built on *Mixwell* (James and James, ACM TOG 45(4), SIGGRAPH 2026, CC
 
 Status: Vulkan skeleton done (GPU timings per pass in an on-screen panel). Marbling on the
 GPU matches the Python reference (ink drops, combs, strokes, smooth edges from averaging
-jittered samples). Ink diffusion works and matches the exact answer for a spreading edge.
-Next: diffusion mixed with stirring, then mouse drawing.
+jittered samples). Ink diffusion works: it matches the exact answer for a spreading edge,
+and the Python reference (statistically) when mixed with stirring. Next: mouse drawing.
 
 ## Build and run
 
@@ -115,6 +115,13 @@ checks the error against it (the same setup as the Python reference's test T3):
 The error falls like samples^(-1/2) (fitted slope -0.51; target -0.5 +- 0.1), and 0.65% at
 1024 samples meets the 2% target. A spread missing its factor 2 stalls at 3.5%, and random
 numbers that don't change between samples never improve (slope 0.00), so both mistakes fail.
+
+Diffusion mixed with stirring (`scenes/diffusion.json`: drops, spreading between two comb
+passes) is compared statistically, because the GPU and Python use different random numbers:
+`python tools/compare.py scenes/diffusion.json` renders Python twice with different seeds;
+their difference is the pure noise level, and the GPU must differ from Python by no more
+than that (ratio <= 1.1). Result: ratio 1.008 at 320x180 with 256 samples, 1.010 at 240x135
+with 64 samples (the default). A spread missing its factor 2 gives 1.27 and fails.
 
 Generated scenes (`combs.json`, ...) come from `python tools/make_scenes.py`, which uses the
 same helpers as the reference figures.
