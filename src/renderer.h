@@ -35,7 +35,8 @@ struct Renderer {
     GpuBuffer events;          // the scene's events, read by the walk shader
     uint32_t eventCount = 0;
     float baseColor[4] = {};   // paper color
-    float view[4] = {};        // canvas area shown in the image: x0, y0, x1, y1
+    float diffusivity = 0.0f;  // D: how fast ink spreads during waits
+    float view[4] = {};        // canvas area shown in the image: x0, y0 (top-left), x1, y1 (bottom-right)
     ComputePass walk;          // the backward walk, one sample per pixel (shaders/walk.comp)
     ComputePass resolve;       // sum / count -> display image (shaders/resolve.comp)
     GpuTimer timer;            // GPU time of each pass

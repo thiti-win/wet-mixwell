@@ -25,8 +25,9 @@ struct WalkPush {
     float jitter[2];
     uint32_t eventCount;
     uint32_t sampleIndex;
+    float diffusivity;
 };
-static_assert(sizeof(WalkPush) == 48, "must match the push_constant block in walk.comp");
+static_assert(sizeof(WalkPush) == 52, "must match the push_constant block in walk.comp");
 
 // The passes we time, in the order they run (same order as the names given to the timer).
 enum Pass : uint32_t { kPassWalk, kPassResolve, kPassCopyToScreen, kPassUi };
@@ -109,6 +110,7 @@ Renderer createRenderer(const VkContext& ctx, const Scene& scene, VkExtent2D ren
                                   VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
     if (eventBytes > 0) writeBuffer(ctx, r.events, scene.events.data(), eventBytes);
     std::copy(std::begin(scene.baseColor), std::end(scene.baseColor), r.baseColor);
+    r.diffusivity = scene.diffusivity;
 
     // Show the canvas's full height (y from 0 to 1), centered; the width follows the
     // image's aspect ratio, so the sides show the (infinite) paper beyond the [0,1] square.
@@ -262,6 +264,7 @@ bool drawFrame(const VkContext& ctx, Swapchain& sc, Renderer& r, ImDrawData* ui)
     r2Jitter(sampleIndex, push.jitter);
     push.eventCount = r.eventCount;
     push.sampleIndex = sampleIndex;
+    push.diffusivity = r.diffusivity;
     vkCmdPushConstants(f.cmd, r.walk.layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(push), &push);
     uint32_t groupsX = (r.renderSize.width + 7) / 8, groupsY = (r.renderSize.height + 7) / 8;
     vkCmdDispatch(f.cmd, groupsX, groupsY, 1);

@@ -5,7 +5,8 @@ Graphics), built on *Mixwell* (James and James, ACM TOG 45(4), SIGGRAPH 2026, CC
 
 Status: Vulkan skeleton done (GPU timings per pass in an on-screen panel). Marbling on the
 GPU matches the Python reference (ink drops, combs, strokes, smooth edges from averaging
-jittered samples). Next: ink diffusion.
+jittered samples). Ink diffusion works and matches the exact answer for a spreading edge.
+Next: diffusion mixed with stirring, then mouse drawing.
 
 ## Build and run
 
@@ -28,9 +29,11 @@ print the number of validation messages at exit (target: 0). Release builds turn
 validation off.
 
 Options: `--scene FILE` picks the scene (default `scenes/drops.json`, so run from the repo
-folder); `--size W H` sets the pixels computed per frame (default 1920 1080); `--frames N`
-quits after N frames; `--save FILE` saves the rendered image as a NumPy `.npy` file at exit
-(after 1 frame unless `--frames` is given); `--no-vsync` starts with vsync off. Key **V**
+folder); `--size W H` sets the pixels computed per frame (default 1920 1080); `--view X0 Y0
+X1 Y1` sets the canvas area shown (default: the full canvas height, centered); `--frames N`
+quits after N frames; `--save FILE` saves the averaged image as a NumPy `.npy` file at exit
+(after 1 frame unless `--frames` is given); `--hidden` renders into an invisible window (used
+by the test tools); `--no-vsync` starts with vsync off. Key **V**
 or the panel's checkbox toggles vsync. The on-screen panel shows the GPU time of each pass
 (median of the last 300 frames, from GPU timestamp queries); the same numbers are printed
 at exit.
@@ -91,6 +94,27 @@ GPU time per frame (one sample per pixel; Release, vsync off, 1920x1080, RTX 507
 | `combs.json` | 0.66 ms | 0.03 ms |
 | `stroke.json` | 0.36 ms | 0.03 ms |
 | `marbling.json` | 1.92 ms | 0.03 ms |
+
+Times depend on the laptop's power state: on battery, or with another program using the
+GPU, the same scenes take about 2x longer. Measure plugged in, with nothing else on the GPU.
+
+## Checking ink diffusion against the exact answer
+
+```
+python tools/diffusion_test.py
+```
+
+A straight ink edge that only spreads (one wait) has an exact profile, an erfc curve. The
+test renders `scenes/diffusion_edge.json` on the GPU at 1 to 1024 samples per pixel and
+checks the error against it (the same setup as the Python reference's test T3):
+
+| Samples per pixel | 1 | 4 | 16 | 64 | 256 | 1024 |
+| --- | --- | --- | --- | --- | --- | --- |
+| Relative L2 error | 22.5% | 11.3% | 5.7% | 2.7% | 1.4% | **0.65%** |
+
+The error falls like samples^(-1/2) (fitted slope -0.51; target -0.5 +- 0.1), and 0.65% at
+1024 samples meets the 2% target. A spread missing its factor 2 stalls at 3.5%, and random
+numbers that don't change between samples never improve (slope 0.00), so both mistakes fail.
 
 Generated scenes (`combs.json`, ...) come from `python tools/make_scenes.py`, which uses the
 same helpers as the reference figures.

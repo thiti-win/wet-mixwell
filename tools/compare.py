@@ -4,7 +4,7 @@ Check the GPU (Vulkan) image against the Python reference for the same scene.
 Usage, from the repo folder after building:
   python tools/compare.py scenes/marbling.json [--size 960 540] [--spp 4] [--exe build/Debug/wet_mixwell.exe]
 
-1. Runs the app for `spp` frames with --save. Each frame adds one sample per pixel at a
+1. Runs the app (in a hidden window) for `spp` frames with --save. Each frame adds one sample per pixel at a
    jittered position (R2 sequence); the app saves their average as float32 RGB (.npy).
 2. Renders the same scene, view, size and samples with render() from
    reference/mixwell_ref.py, which uses the same R2 sequence.
@@ -36,7 +36,7 @@ MAX_FLIP_FRACTION = 3e-5
 
 def gpu_image(exe, scene, width, height, spp, npy_path):
     cmd = [str(exe), "--scene", str(scene), "--size", str(width), str(height),
-           "--frames", str(spp), "--save", str(npy_path)]
+           "--frames", str(spp), "--save", str(npy_path), "--hidden"]
     result = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True)
     print(result.stdout.strip())
     if result.returncode != 0:

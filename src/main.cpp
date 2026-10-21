@@ -3,10 +3,14 @@
 // Usage: wet_mixwell [--scene FILE] [--size W H] [--frames N] [--save FILE] [--no-vsync]
 //   --scene FILE  scene to render (default scenes/drops.json, relative to the repo folder)
 //   --size W H    pixels computed per frame (default 1920 1080)
+//   --view X0 Y0 X1 Y1  canvas area to show, top-left to bottom-right (default: the canvas's
+//                 full height 0..1, centered, width from the aspect ratio)
 //   --frames N    quit by itself after N frames (prints the GPU timings at exit)
 //   --save FILE   at exit, save the averaged image (float32 RGB) as a NumPy .npy file
 //                 (default: 1 frame, so 1 sample per pixel; --frames N gives N samples)
 //   --no-vsync    start with vsync off (needed for timing runs); key V toggles it
+//   --hidden      render into an invisible window (for test tools: nothing pops up, and
+//                 a window that can't be minimized can't pause the run)
 #include "renderer.h"
 #include "ui.h"
 
@@ -15,9 +19,11 @@
 #include <imgui_impl_glfw.h>
 #include <imgui_impl_vulkan.h>
 
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <iterator>
 #include <stdexcept>
 #include <string>
 
@@ -30,16 +36,23 @@ int main(int argc, char** argv) {
     std::string scenePath = "scenes/drops.json";
     std::string savePath;   // empty = don't save
     VkExtent2D renderSize = kDefaultRenderSize;
+    float view[4] = {};
+    bool customView = false;
     long maxFrames = -1;    // -1 = run until the window is closed
     bool vsync = true;
+    bool hidden = false;
     for (int i = 1; i < argc; ++i) {
         if (std::strcmp(argv[i], "--scene") == 0 && i + 1 < argc) scenePath = argv[++i];
         else if (std::strcmp(argv[i], "--save") == 0 && i + 1 < argc) savePath = argv[++i];
         else if (std::strcmp(argv[i], "--frames") == 0 && i + 1 < argc) maxFrames = std::atol(argv[++i]);
         else if (std::strcmp(argv[i], "--no-vsync") == 0) vsync = false;
+        else if (std::strcmp(argv[i], "--hidden") == 0) hidden = true;
         else if (std::strcmp(argv[i], "--size") == 0 && i + 2 < argc) {
             renderSize.width = static_cast<uint32_t>(std::atol(argv[++i]));
             renderSize.height = static_cast<uint32_t>(std::atol(argv[++i]));
+        } else if (std::strcmp(argv[i], "--view") == 0 && i + 4 < argc) {
+            for (float& v : view) v = static_cast<float>(std::atof(argv[++i]));
+            customView = true;
         }
     }
     if (renderSize.width == 0 || renderSize.height == 0) {
@@ -55,6 +68,7 @@ int main(int argc, char** argv) {
 
         if (!glfwInit()) throw std::runtime_error("glfwInit failed");
         glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);   // Vulkan draws, not OpenGL
+        if (hidden) glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
         GLFWwindow* window = glfwCreateWindow(1280, 720, "Wet Mixwell", nullptr, nullptr);
         if (!window) throw std::runtime_error("glfwCreateWindow failed");
         glfwSetFramebufferSizeCallback(window, [](GLFWwindow*, int, int) { g_windowResized = true; });
@@ -67,6 +81,7 @@ int main(int argc, char** argv) {
         glfwGetFramebufferSize(window, &width, &height);
         Swapchain swapchain = createSwapchain(ctx, width, height, vsync);
         Renderer renderer = createRenderer(ctx, scene, renderSize);
+        if (customView) std::copy(std::begin(view), std::end(view), renderer.view);
         initUi(ctx, window);   // after our GLFW callbacks, so ImGui forwards events to them
 
         // Rebuild the swapchain at the current window size and vsync setting. While

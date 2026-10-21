@@ -9,7 +9,9 @@
 // every frame (the R2 sequence, Sec. 6.1). The samples are summed in the accumulation
 // image; resolve.comp divides by their count. The average gives smooth edges.
 //
-// Handles ink drops, combs and strokes so far. Waits (diffusion) come next.
+// Our extension: during a WAIT event the ink spreads (diffusion). Going backward, the paint
+// came from a random nearby spot, so the walk takes a random Gaussian step there; averaging
+// many samples gives the exact spread-out result (Feynman-Kac).
 
 layout(local_size_x = 8, local_size_y = 8) in;   // one workgroup = 8 x 8 pixels
 
@@ -20,7 +22,7 @@ struct Event {
     uint pad0;
     uint pad1;
     vec4 p0;      // DROP: xy = center, z = radius | COMB: xy = origin, zw = direction (length 1)
-                  // SEGMENT: xy = start a, zw = end b
+                  // SEGMENT: xy = start a, zw = end b | WAIT: x = dt
     vec4 p1;      // COMB: x = tine spacing, y = number of tines, z = eps | SEGMENT: z = eps
     vec4 color;   // DROP: rgb = ink color
     vec4 aabb;
@@ -39,7 +41,32 @@ layout(push_constant) uniform Push {
     vec2 jitter;        // where inside each pixel this frame's sample goes (0..1, 0..1)
     uint eventCount;
     uint sampleIndex;   // 1 for the first sample after a reset, then 2, 3, ...
+    float diffusivity;  // D: how fast ink spreads during waits (0 = no spreading)
 } pc;
+
+// ---- Waits: random numbers for the diffusion step ----
+// A shader has no rand(), so we use a hash: a function that scrambles numbers into
+// random-looking ones. pcg4d (Jarzynski and Olano 2020, "Hash Functions for GPU
+// Rendering", JCGT 9(3)) mixes 4 integers; we give it (pixel x, pixel y, sample number,
+// event number), so every pixel, sample and wait gets its own fresh numbers.
+uvec4 pcg4d(uvec4 v) {
+    v = v * 1664525u + 1013904223u;
+    v.x += v.y * v.w; v.y += v.z * v.x; v.z += v.x * v.y; v.w += v.y * v.z;
+    v ^= v >> 16u;
+    v.x += v.y * v.w; v.y += v.z * v.x; v.z += v.x * v.y; v.w += v.y * v.z;
+    return v;
+}
+
+// Two independent standard normal (Gaussian, mean 0, spread 1) numbers, from two uniform
+// ones with the Box-Muller formula.
+vec2 gaussian2(ivec2 pixel, uint sampleIndex, uint eventIndex) {
+    uvec4 h = pcg4d(uvec4(uvec2(pixel), sampleIndex, eventIndex));
+    float u1 = (float(h.x >> 8) + 1.0) / 16777216.0;   // 24 random bits -> (0, 1]; never 0, so log is safe
+    float u2 = float(h.y >> 8) / 16777216.0;           // -> [0, 1)
+    float radius = sqrt(-2.0 * log(u1));
+    float angle = 6.283185307179586 * u2;
+    return radius * vec2(cos(angle), sin(angle));
+}
 
 // ---- Combs: the 1D drift of one tine (Mixwell App. B; xi_series in mixwell_ref.py) ----
 // A tine of radius eps moving along a straight line drags nearby paint along that line.
@@ -134,8 +161,9 @@ vec2 undoSegment(vec2 p, vec2 a, vec2 b, float eps) {
     return p + weight * ((tip + r) - p);
 }
 
-// One sample: the color of the paint now at canvas point p.
-vec3 walkBack(vec2 p) {
+// One sample: the color of the paint now at canvas point p. (pixel only seeds the
+// random numbers.)
+vec3 walkBack(vec2 p, ivec2 pixel) {
     for (int i = int(pc.eventCount) - 1; i >= 0; --i) {   // newest event first
         Event e = events[i];
         if (e.type == EVENT_DROP) {
@@ -168,6 +196,12 @@ vec3 walkBack(vec2 p) {
             // One straight piece of a freehand stroke. A stroke's pieces are stored in
             // drawing order, so walking backward undoes its last piece first.
             p = undoSegment(p, e.p0.xy, e.p0.zw, e.p1.z);
+        } else if (e.type == EVENT_WAIT) {
+            // Time dt passed and the ink spread (diffusivity D). Going backward, the paint
+            // here came from a random nearby spot: a Gaussian step with spread sqrt(2 D dt)
+            // along each axis.
+            if (pc.diffusivity > 0.0)
+                p += sqrt(2.0 * pc.diffusivity * e.p0.x) * gaussian2(pixel, pc.sampleIndex, uint(i));
         }
     }
     return pc.baseColor.rgb;   // through every event without meeting ink: paper
@@ -181,7 +215,7 @@ void main() {
     // Canvas position of this frame's sample in this pixel. Canvas y grows downward,
     // like image rows.
     vec2 uv = (vec2(pixel) + pc.jitter) / vec2(size);
-    vec3 color = walkBack(mix(pc.view.xy, pc.view.zw, uv));
+    vec3 color = walkBack(mix(pc.view.xy, pc.view.zw, uv), pixel);
 
     // Add the sample to the running sum (alpha counts the samples). The first sample
     // after a reset replaces whatever was there, so no separate clear is needed.

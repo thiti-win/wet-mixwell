@@ -63,6 +63,9 @@ Scene loadScene(const std::string& path) {
                     scene.events.push_back(segment);
                 }
                 continue;   // the segments are already added
+            } else if (type == "wait") {
+                ev.type = kEventWait;
+                ev.p0[0] = e.at("dt").get<float>();
             } else {
                 throw std::runtime_error("event type '" + type + "' is not supported yet");
             }
