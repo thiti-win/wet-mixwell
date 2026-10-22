@@ -6,8 +6,8 @@ Graphics), built on *Mixwell* (James and James, ACM TOG 45(4), SIGGRAPH 2026, CC
 Status: Vulkan skeleton done (GPU timings per pass in an on-screen panel). Marbling on the
 GPU matches the Python reference (ink drops, combs, strokes, smooth edges from averaging
 jittered samples). Ink diffusion works: it matches the exact answer for a spreading edge,
-and the Python reference (statistically) when mixed with stirring. Drawing with the mouse
-works (strokes and ink drops). Next: combs, waits and a diffusion slider in the app.
+and the Python reference (statistically) when mixed with stirring. Interactive marbling
+works: strokes, ink drops, combs, waits and a diffusion slider. Next: undo, saving scenes.
 
 ## Build and run
 
@@ -25,8 +25,13 @@ build\Release\wet_mixwell.exe
 
 For development, `cmake --workflow --preset debug` builds `build\Debug\wet_mixwell.exe`.
 
-Drawing: **left-drag** draws a stroke, **right-click** drops ink; the panel sets the drop
-radius and color and the stroke width, and **Clear canvas** starts over.
+Drawing: **left-drag** draws a stroke, **right-click** drops ink, the **arrow keys** (or the
+panel's buttons) pull a comb across the canvas in that direction (Right then Left gives the
+Gel-Git pattern), and **W** (or the Wait button) lets time pass so the ink spreads. The
+panel sets the drop radius and color, stroke and tine widths, tine spacing, the wait length
+and the diffusivity D; **Clear canvas** starts over. While a stroke is being drawn, D is
+treated as 0, so the preview stays sharp; the real D returns when the mouse is released.
+`scenes/stones.json` (60 ink drops) is a good starting canvas.
 
 Debug builds run with the Vulkan validation layer and synchronization validation on and
 print the number of validation messages at exit (target: 0). Release builds turn

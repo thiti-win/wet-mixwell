@@ -54,6 +54,10 @@ void destroyRenderer(const VkContext& ctx, Renderer& r);
 // still read (clear, undo, load) first waits for the GPU to finish.
 void setEvents(const VkContext& ctx, Renderer& r, const std::vector<GpuEvent>& events, size_t firstChanged);
 
+// Sets the diffusivity D the walk uses. If it changed, the average restarts (it's only a
+// push constant, so nothing needs to be uploaded).
+void setDiffusivity(Renderer& r, float diffusivity);
+
 // Copies the accumulated image back to the CPU and writes the average (sum / count) to a
 // NumPy .npy file: height x width x 3 float32 RGB. Call after at least one frame, with
 // the GPU idle.

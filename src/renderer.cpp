@@ -138,6 +138,12 @@ void setEvents(const VkContext& ctx, Renderer& r, const std::vector<GpuEvent>& e
     r.sampleCount = 0;   // the picture changed: start a new average
 }
 
+void setDiffusivity(Renderer& r, float diffusivity) {
+    if (diffusivity == r.diffusivity) return;
+    r.diffusivity = diffusivity;
+    r.sampleCount = 0;   // the picture changed: start a new average
+}
+
 void saveImage(const VkContext& ctx, const Renderer& r, const std::string& path) {
     if (r.sampleCount == 0) throw std::runtime_error("saveImage: no sample has been rendered yet");
     VkDevice dev = ctx.device.device;

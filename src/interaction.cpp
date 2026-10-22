@@ -3,11 +3,16 @@
 #include <GLFW/glfw3.h>
 #include <imgui.h>
 
+#include <algorithm>
+
 namespace {
 
 // A stroke gets a new point once the cursor has moved this far (canvas units; the canvas
 // is 1 high, so about 4 pixels at 1080p). Every segment costs walk time, so not too many.
 constexpr float kMinStrokeStep = 0.004f;
+
+// Upper limit on a comb's tines: each tine costs walk time for every pixel.
+constexpr int kMaxCombTines = 512;
 
 // The cursor's position on the canvas. The picture fills the window, so the cursor's
 // position as a fraction of the window size maps straight into the view rectangle.
@@ -21,6 +26,37 @@ void cursorOnCanvas(GLFWwindow* window, const float view[4], float out[2]) {
 }
 
 }  // namespace
+
+GpuEvent makeComb(const BrushSettings& brush, const float view[4], CombDirection direction) {
+    bool horizontal = direction == CombDirection::Right || direction == CombDirection::Left;
+    bool shifted = direction == CombDirection::Left || direction == CombDirection::Up;
+    float dx = direction == CombDirection::Right ? 1.0f : direction == CombDirection::Left ? -1.0f : 0.0f;
+    float dy = direction == CombDirection::Down ? 1.0f : direction == CombDirection::Up ? -1.0f : 0.0f;
+
+    // The tines are spread across the motion: over the view's height for a horizontal pass,
+    // its width for a vertical one, plus 20% so the edges are covered too (as in gel_git).
+    float across = horizontal ? view[3] - view[1] : view[2] - view[0];
+    int tines = std::clamp(static_cast<int>(1.2f * across / brush.combSpacing), 1, kMaxCombTines);
+
+    GpuEvent comb;
+    comb.type = kEventComb;
+    comb.p0[0] = 0.5f * (view[0] + view[2]);   // origin: the middle of the view...
+    comb.p0[1] = 0.5f * (view[1] + view[3]);
+    if (shifted) comb.p0[horizontal ? 1 : 0] += 0.5f * brush.combSpacing;   // ...or half a spacing off
+    comb.p0[2] = dx;                           // direction of motion (length 1)
+    comb.p0[3] = dy;
+    comb.p1[0] = brush.combSpacing;
+    comb.p1[1] = static_cast<float>(tines);
+    comb.p1[2] = brush.combEps;
+    return comb;
+}
+
+GpuEvent makeWait(float dt) {
+    GpuEvent wait;
+    wait.type = kEventWait;
+    wait.p0[0] = dt;
+    return wait;
+}
 
 size_t handleMouse(GLFWwindow* window, const float view[4], const BrushSettings& brush, MouseState& mouse,
                    std::vector<GpuEvent>& events) {

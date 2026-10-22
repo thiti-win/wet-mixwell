@@ -29,10 +29,12 @@
 #include <iterator>
 #include <stdexcept>
 #include <string>
+#include <vector>
 
 namespace {
 bool g_windowResized = false;   // set by GLFW when the window size changes
 bool g_toggleVsync = false;     // set when the V key is pressed
+std::vector<int> g_keysPressed; // arrow keys and W pressed since the last frame
 }
 
 int main(int argc, char** argv) {
@@ -81,7 +83,9 @@ int main(int argc, char** argv) {
         if (!window) throw std::runtime_error("glfwCreateWindow failed");
         glfwSetFramebufferSizeCallback(window, [](GLFWwindow*, int, int) { g_windowResized = true; });
         glfwSetKeyCallback(window, [](GLFWwindow*, int key, int, int action, int) {
-            if (key == GLFW_KEY_V && action == GLFW_PRESS) g_toggleVsync = true;
+            if (action != GLFW_PRESS) return;
+            if (key == GLFW_KEY_V) g_toggleVsync = true;
+            else g_keysPressed.push_back(key);   // handled in the frame loop
         });
 
         VkContext ctx = createContext(window);
@@ -117,8 +121,19 @@ int main(int argc, char** argv) {
             ImGui_ImplGlfw_NewFrame();
             ImGui::NewFrame();
             bool wantVsync = vsync;
-            bool clear = buildUi(ctx, renderer, wantVsync, brush);
+            UiActions actions = buildUi(ctx, renderer, wantVsync, brush, scene.diffusivity);
             ImGui::Render();
+            // Keyboard shortcuts ask for the same things as the panel's buttons (ignored
+            // while the panel is using the keyboard, e.g. when typing a number).
+            for (int key : g_keysPressed) {
+                if (ImGui::GetIO().WantCaptureKeyboard) break;
+                if (key == GLFW_KEY_RIGHT) actions.comb = CombDirection::Right;
+                if (key == GLFW_KEY_LEFT) actions.comb = CombDirection::Left;
+                if (key == GLFW_KEY_DOWN) actions.comb = CombDirection::Down;
+                if (key == GLFW_KEY_UP) actions.comb = CombDirection::Up;
+                if (key == GLFW_KEY_W) actions.wait = true;
+            }
+            g_keysPressed.clear();
             if (g_toggleVsync) {
                 g_toggleVsync = false;
                 wantVsync = !vsync;
@@ -128,16 +143,25 @@ int main(int argc, char** argv) {
                 rebuildSwapchain();
             }
 
-            // Editing: Clear empties the canvas; the mouse adds drops and stroke segments.
-            // Either way the GPU gets the new event list (only the changed part is written).
-            if (clear) {
+            // Editing: Clear empties the canvas; combs, waits, the mouse and --replay add
+            // events at the end. The GPU then gets the new event list (only the new part
+            // is written).
+            if (actions.clear) {
                 scene.events.clear();
                 setEvents(ctx, renderer, scene.events, 0);
             }
-            size_t firstNew = handleMouse(window, renderer.view, brush, mouse, scene.events);
+            size_t firstNew = scene.events.size();
+            if (actions.comb && scene.events.size() < kMaxEvents)
+                scene.events.push_back(makeComb(brush, renderer.view, *actions.comb));
+            if (actions.wait && scene.events.size() < kMaxEvents) scene.events.push_back(makeWait(brush.waitDt));
+            handleMouse(window, renderer.view, brush, mouse, scene.events);
             if (replayed < toReplay.size() && frame % replayEvery == 0)   // --replay: next event
                 scene.events.push_back(toReplay[replayed++]);
             if (firstNew < scene.events.size()) setEvents(ctx, renderer, scene.events, firstNew);
+
+            // D = 0 preview: while a stroke is being drawn, no diffusion, so the picture stays
+            // sharp and noise-free; on release the real D returns and the average restarts.
+            setDiffusivity(renderer, mouse.drawing ? 0.0f : scene.diffusivity);
 
             bool ok = drawFrame(ctx, swapchain, renderer, ImGui::GetDrawData());
             if (!ok || g_windowResized) {
