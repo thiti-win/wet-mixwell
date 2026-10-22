@@ -8,6 +8,9 @@
 // Event types. Must match the constants in shaders/walk.comp.
 enum EventType : uint32_t { kEventWait = 0, kEventDrop = 1, kEventComb = 2, kEventSegment = 3 };
 
+// Most events a scene can hold (the GPU event buffer is this big: 80 bytes each, 5 MB).
+constexpr uint32_t kMaxEvents = 65536;
+
 // One event exactly as the GPU reads it: 80 bytes, the same layout as `Event` in
 // walk.comp (std430 rules: a vec4 is 16 bytes, aligned to 16). What the fields hold
 // depends on the type:

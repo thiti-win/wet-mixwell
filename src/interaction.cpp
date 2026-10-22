@@ -1,0 +1,73 @@
+#include "interaction.h"
+
+#include <GLFW/glfw3.h>
+#include <imgui.h>
+
+namespace {
+
+// A stroke gets a new point once the cursor has moved this far (canvas units; the canvas
+// is 1 high, so about 4 pixels at 1080p). Every segment costs walk time, so not too many.
+constexpr float kMinStrokeStep = 0.004f;
+
+// The cursor's position on the canvas. The picture fills the window, so the cursor's
+// position as a fraction of the window size maps straight into the view rectangle.
+void cursorOnCanvas(GLFWwindow* window, const float view[4], float out[2]) {
+    double x = 0.0, y = 0.0;
+    glfwGetCursorPos(window, &x, &y);
+    int width = 1, height = 1;
+    glfwGetWindowSize(window, &width, &height);
+    out[0] = view[0] + static_cast<float>(x / width) * (view[2] - view[0]);
+    out[1] = view[1] + static_cast<float>(y / height) * (view[3] - view[1]);
+}
+
+}  // namespace
+
+size_t handleMouse(GLFWwindow* window, const float view[4], const BrushSettings& brush, MouseState& mouse,
+                   std::vector<GpuEvent>& events) {
+    size_t firstNew = events.size();
+    bool full = events.size() >= kMaxEvents;
+    bool overPanel = ImGui::GetIO().WantCaptureMouse;   // clicks on the UI panel aren't for the canvas
+    bool left = glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_LEFT) == GLFW_PRESS;
+    bool right = glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_RIGHT) == GLFW_PRESS;
+    float p[2];
+    cursorOnCanvas(window, view, p);
+
+    // Right click: one ink drop at the cursor (only on the frame the button goes down).
+    if (right && !mouse.rightWasDown && !overPanel && !full) {
+        GpuEvent drop;
+        drop.type = kEventDrop;
+        drop.p0[0] = p[0];
+        drop.p0[1] = p[1];
+        drop.p0[2] = brush.dropRadius;
+        for (int c = 0; c < 3; ++c) drop.color[c] = brush.dropColor[c];
+        events.push_back(drop);
+    }
+    mouse.rightWasDown = right;
+
+    // Left drag: a stroke. Pressing starts it at the cursor; each time the cursor has moved
+    // far enough, one straight segment from the previous point to here is added.
+    if (left && !mouse.drawing) {
+        if (!overPanel) {
+            mouse.drawing = true;
+            mouse.last[0] = p[0];
+            mouse.last[1] = p[1];
+        }
+    } else if (left && mouse.drawing) {
+        float dx = p[0] - mouse.last[0], dy = p[1] - mouse.last[1];
+        if (dx * dx + dy * dy >= kMinStrokeStep * kMinStrokeStep && events.size() < kMaxEvents) {
+            GpuEvent segment;
+            segment.type = kEventSegment;
+            segment.p0[0] = mouse.last[0];
+            segment.p0[1] = mouse.last[1];
+            segment.p0[2] = p[0];
+            segment.p0[3] = p[1];
+            segment.p1[2] = brush.strokeEps;
+            events.push_back(segment);
+            mouse.last[0] = p[0];
+            mouse.last[1] = p[1];
+        }
+    } else if (!left) {
+        mouse.drawing = false;
+    }
+    return firstNew;
+}

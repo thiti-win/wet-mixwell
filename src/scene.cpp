@@ -74,5 +74,7 @@ Scene loadScene(const std::string& path) {
     } catch (const json::exception& err) {   // bad syntax, missing key, wrong value type
         throw std::runtime_error(path + ": " + err.what());
     }
+    if (scene.events.size() > kMaxEvents)
+        throw std::runtime_error(path + ": more than " + std::to_string(kMaxEvents) + " events");
     return scene;
 }

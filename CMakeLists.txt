@@ -83,6 +83,7 @@ add_executable(wet_mixwell
     src/npy.cpp
     src/gpu_timer.cpp
     src/renderer.cpp
+    src/interaction.cpp
     src/ui.cpp)
 add_dependencies(wet_mixwell shaders)
 target_include_directories(wet_mixwell PRIVATE ${SHADER_OUT_DIR})

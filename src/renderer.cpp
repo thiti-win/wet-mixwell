@@ -101,14 +101,11 @@ Renderer createRenderer(const VkContext& ctx, const Scene& scene, VkExtent2D ren
     r.display = createImage(ctx, r.renderSize, VK_FORMAT_R8G8B8A8_UNORM,
                             VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT);
 
-    // The event list goes into a storage buffer once, before any frame runs. CPU writes
-    // made before a submit are visible to the GPU work in that submit, so no barrier is
-    // needed. (A buffer can't be empty, so we keep room for at least one event.)
-    r.eventCount = static_cast<uint32_t>(scene.events.size());
-    VkDeviceSize eventBytes = sizeof(GpuEvent) * scene.events.size();
-    r.events = createMappedBuffer(ctx, std::max<VkDeviceSize>(eventBytes, sizeof(GpuEvent)),
-                                  VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
-    if (eventBytes > 0) writeBuffer(ctx, r.events, scene.events.data(), eventBytes);
+    // The event list lives in a storage buffer with room for kMaxEvents, written by the CPU.
+    // CPU writes made before a submit are visible to the GPU work in that submit, so no
+    // barrier is needed.
+    r.events = createMappedBuffer(ctx, VkDeviceSize(kMaxEvents) * sizeof(GpuEvent), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+    setEvents(ctx, r, scene.events, 0);
     std::copy(std::begin(scene.baseColor), std::end(scene.baseColor), r.baseColor);
     r.diffusivity = scene.diffusivity;
 
@@ -123,6 +120,22 @@ Renderer createRenderer(const VkContext& ctx, const Scene& scene, VkExtent2D ren
     r.resolve = createComputePass(ctx, kResolveSpirv, {storageImage(r.accum.view), storageImage(r.display.view)}, 0);
     r.timer = createGpuTimer(ctx, {"walk", "resolve", "copy to screen", "UI overlay"}, kFramesInFlight);
     return r;
+}
+
+void setEvents(const VkContext& ctx, Renderer& r, const std::vector<GpuEvent>& events, size_t firstChanged) {
+    if (events.size() > kMaxEvents) throw std::runtime_error("setEvents: more than kMaxEvents events");
+    // Frames still on the GPU may read up to the largest count a slot was submitted with.
+    // Writing below that would change data under their feet, so then wait for the GPU first.
+    uint32_t inUse = *std::max_element(std::begin(r.slotEventCount), std::end(r.slotEventCount));
+    if (firstChanged < inUse) {
+        check(vkDeviceWaitIdle(ctx.device.device), "wait for GPU before changing events");
+        std::fill(std::begin(r.slotEventCount), std::end(r.slotEventCount), 0u);   // nothing in flight now
+    }
+    if (firstChanged < events.size())
+        writeBuffer(ctx, r.events, events.data() + firstChanged, (events.size() - firstChanged) * sizeof(GpuEvent),
+                    firstChanged * sizeof(GpuEvent));
+    r.eventCount = static_cast<uint32_t>(events.size());
+    r.sampleCount = 0;   // the picture changed: start a new average
 }
 
 void saveImage(const VkContext& ctx, const Renderer& r, const std::string& path) {
@@ -263,6 +276,7 @@ bool drawFrame(const VkContext& ctx, Swapchain& sc, Renderer& r, ImDrawData* ui)
     std::copy(std::begin(r.baseColor), std::end(r.baseColor), push.baseColor);
     r2Jitter(sampleIndex, push.jitter);
     push.eventCount = r.eventCount;
+    r.slotEventCount[slot] = r.eventCount;   // this frame will read events [0, eventCount)
     push.sampleIndex = sampleIndex;
     push.diffusivity = r.diffusivity;
     vkCmdPushConstants(f.cmd, r.walk.layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(push), &push);

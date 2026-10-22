@@ -6,7 +6,8 @@ Graphics), built on *Mixwell* (James and James, ACM TOG 45(4), SIGGRAPH 2026, CC
 Status: Vulkan skeleton done (GPU timings per pass in an on-screen panel). Marbling on the
 GPU matches the Python reference (ink drops, combs, strokes, smooth edges from averaging
 jittered samples). Ink diffusion works: it matches the exact answer for a spreading edge,
-and the Python reference (statistically) when mixed with stirring. Next: mouse drawing.
+and the Python reference (statistically) when mixed with stirring. Drawing with the mouse
+works (strokes and ink drops). Next: combs, waits and a diffusion slider in the app.
 
 ## Build and run
 
@@ -24,6 +25,9 @@ build\Release\wet_mixwell.exe
 
 For development, `cmake --workflow --preset debug` builds `build\Debug\wet_mixwell.exe`.
 
+Drawing: **left-drag** draws a stroke, **right-click** drops ink; the panel sets the drop
+radius and color and the stroke width, and **Clear canvas** starts over.
+
 Debug builds run with the Vulkan validation layer and synchronization validation on and
 print the number of validation messages at exit (target: 0). Release builds turn
 validation off.
@@ -33,7 +37,8 @@ folder); `--size W H` sets the pixels computed per frame (default 1920 1080); `-
 X1 Y1` sets the canvas area shown (default: the full canvas height, centered); `--frames N`
 quits after N frames; `--save FILE` saves the averaged image as a NumPy `.npy` file at exit
 (after 1 frame unless `--frames` is given); `--hidden` renders into an invisible window (used
-by the test tools); `--no-vsync` starts with vsync off. Key **V**
+by the test tools); `--replay K` starts empty and adds the scene's events one by one, every K
+frames; `--no-vsync` starts with vsync off. Key **V**
 or the panel's checkbox toggles vsync. The on-screen panel shows the GPU time of each pass
 (median of the last 300 frames, from GPU timestamp queries); the same numbers are printed
 at exit.

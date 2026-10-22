@@ -19,9 +19,10 @@ GpuBuffer createMappedBuffer(const VkContext& ctx, VkDeviceSize size, VkBufferUs
                              CpuAccess access = CpuAccess::Write);
 void destroyBuffer(const VkContext& ctx, GpuBuffer& buf);
 
-// Copies bytes into the buffer. GPU work submitted afterwards sees them; the GPU must
-// not be using the buffer while we write.
-void writeBuffer(const VkContext& ctx, GpuBuffer& buf, const void* data, VkDeviceSize bytes);
+// Copies bytes into the buffer, starting `offset` bytes in. GPU work submitted afterwards
+// sees them; the GPU must not be reading those bytes while we write.
+void writeBuffer(const VkContext& ctx, GpuBuffer& buf, const void* data, VkDeviceSize bytes,
+                 VkDeviceSize offset = 0);
 
 // Returns the buffer's contents for reading, after the GPU work that wrote them has
 // finished (and was followed by a barrier to HOST_READ).

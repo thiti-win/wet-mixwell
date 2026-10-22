@@ -11,6 +11,9 @@
 //   --no-vsync    start with vsync off (needed for timing runs); key V toggles it
 //   --hidden      render into an invisible window (for test tools: nothing pops up, and
 //                 a window that can't be minimized can't pause the run)
+//   --replay K    start with an empty canvas and add the scene's events one by one, one
+//                 every K frames (watch a scene being built; uses the same path as drawing)
+#include "interaction.h"
 #include "renderer.h"
 #include "ui.h"
 
@@ -41,12 +44,14 @@ int main(int argc, char** argv) {
     long maxFrames = -1;    // -1 = run until the window is closed
     bool vsync = true;
     bool hidden = false;
+    long replayEvery = 0;   // 0 = no replay
     for (int i = 1; i < argc; ++i) {
         if (std::strcmp(argv[i], "--scene") == 0 && i + 1 < argc) scenePath = argv[++i];
         else if (std::strcmp(argv[i], "--save") == 0 && i + 1 < argc) savePath = argv[++i];
         else if (std::strcmp(argv[i], "--frames") == 0 && i + 1 < argc) maxFrames = std::atol(argv[++i]);
         else if (std::strcmp(argv[i], "--no-vsync") == 0) vsync = false;
         else if (std::strcmp(argv[i], "--hidden") == 0) hidden = true;
+        else if (std::strcmp(argv[i], "--replay") == 0 && i + 1 < argc) replayEvery = std::atol(argv[++i]);
         else if (std::strcmp(argv[i], "--size") == 0 && i + 2 < argc) {
             renderSize.width = static_cast<uint32_t>(std::atol(argv[++i]));
             renderSize.height = static_cast<uint32_t>(std::atol(argv[++i]));
@@ -65,6 +70,9 @@ int main(int argc, char** argv) {
     try {
         Scene scene = loadScene(scenePath);   // first, so a bad file fails before any window opens
         std::printf("scene: %s (%zu events)\n", scenePath.c_str(), scene.events.size());
+        std::vector<GpuEvent> toReplay;       // with --replay: events still to be added
+        if (replayEvery > 0) std::swap(toReplay, scene.events);
+        size_t replayed = 0;
 
         if (!glfwInit()) throw std::runtime_error("glfwInit failed");
         glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);   // Vulkan draws, not OpenGL
@@ -83,6 +91,8 @@ int main(int argc, char** argv) {
         Renderer renderer = createRenderer(ctx, scene, renderSize);
         if (customView) std::copy(std::begin(view), std::end(view), renderer.view);
         initUi(ctx, window);   // after our GLFW callbacks, so ImGui forwards events to them
+        BrushSettings brush;
+        MouseState mouse;
 
         // Rebuild the swapchain at the current window size and vsync setting. While
         // minimized (size 0), wait for the window to come back instead of drawing.
@@ -107,7 +117,7 @@ int main(int argc, char** argv) {
             ImGui_ImplGlfw_NewFrame();
             ImGui::NewFrame();
             bool wantVsync = vsync;
-            buildUi(ctx, renderer, wantVsync);
+            bool clear = buildUi(ctx, renderer, wantVsync, brush);
             ImGui::Render();
             if (g_toggleVsync) {
                 g_toggleVsync = false;
@@ -117,6 +127,17 @@ int main(int argc, char** argv) {
                 vsync = wantVsync;
                 rebuildSwapchain();
             }
+
+            // Editing: Clear empties the canvas; the mouse adds drops and stroke segments.
+            // Either way the GPU gets the new event list (only the changed part is written).
+            if (clear) {
+                scene.events.clear();
+                setEvents(ctx, renderer, scene.events, 0);
+            }
+            size_t firstNew = handleMouse(window, renderer.view, brush, mouse, scene.events);
+            if (replayed < toReplay.size() && frame % replayEvery == 0)   // --replay: next event
+                scene.events.push_back(toReplay[replayed++]);
+            if (firstNew < scene.events.size()) setEvents(ctx, renderer, scene.events, firstNew);
 
             bool ok = drawFrame(ctx, swapchain, renderer, ImGui::GetDrawData());
             if (!ok || g_windowResized) {

@@ -44,7 +44,7 @@ void shutdownUi() {
     ImGui::DestroyContext();
 }
 
-void buildUi(const VkContext& ctx, const Renderer& r, bool& vsync) {
+bool buildUi(const VkContext& ctx, const Renderer& r, bool& vsync, BrushSettings& brush) {
     ImGui::SetNextWindowPos(ImVec2(10, 10), ImGuiCond_FirstUseEver);
     ImGui::Begin("Wet Mixwell", nullptr, ImGuiWindowFlags_AlwaysAutoResize);
     ImGui::Text("GPU: %s", ctx.gpu.properties.deviceName);
@@ -72,10 +72,19 @@ void buildUi(const VkContext& ctx, const Renderer& r, bool& vsync) {
         ImGui::EndTable();
     }
 
+    ImGui::SeparatorText("Brush");
+    ImGui::TextUnformatted("Left drag: stroke    Right click: ink drop");
+    ImGui::SliderFloat("drop radius", &brush.dropRadius, 0.005f, 0.2f, "%.3f");
+    ImGui::ColorEdit3("drop color", brush.dropColor);
+    ImGui::SliderFloat("stroke width (eps)", &brush.strokeEps, 0.002f, 0.05f, "%.3f");
+    ImGui::Text("Events: %u (diffusivity D = %g)", r.eventCount, r.diffusivity);
+    bool clear = ImGui::Button("Clear canvas");
+
     ImGui::SeparatorText("Settings");
     ImGui::Checkbox("vsync (key V)", &vsync);
     ImGui::Text("CPU frame rate: %.0f fps (not a GPU measurement)", ImGui::GetIO().Framerate);
     if (validationEnabled()) ImGui::Text("Validation messages: %d", validationMessageCount());
     else ImGui::TextUnformatted("Validation: off (Release build)");
     ImGui::End();
+    return clear;
 }

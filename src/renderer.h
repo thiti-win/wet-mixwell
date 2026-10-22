@@ -32,8 +32,9 @@ struct Renderer {
     VkExtent2D renderSize{};   // pixels computed per frame
     GpuImage accum;            // running sum of samples (RGBA float: rgb = colors, a = count)
     GpuImage display;          // the average, 8 bits per channel, copied to the screen
-    GpuBuffer events;          // the scene's events, read by the walk shader
-    uint32_t eventCount = 0;
+    GpuBuffer events;          // the scene's events, read by the walk shader (room for kMaxEvents)
+    uint32_t eventCount = 0;   // how many of them the next frame uses
+    uint32_t slotEventCount[kFramesInFlight] = {};   // the count each frame slot was last submitted with
     float baseColor[4] = {};   // paper color
     float diffusivity = 0.0f;  // D: how fast ink spreads during waits
     float view[4] = {};        // canvas area shown in the image: x0, y0 (top-left), x1, y1 (bottom-right)
@@ -46,6 +47,12 @@ struct Renderer {
 
 Renderer createRenderer(const VkContext& ctx, const Scene& scene, VkExtent2D renderSize);
 void destroyRenderer(const VkContext& ctx, Renderer& r);
+
+// Gives the walk a new event list (events[firstChanged...] are new or changed) and restarts
+// the accumulation, since the picture changed. Adding events at the end is free: frames still
+// on the GPU only read up to the count they were submitted with. Changing events they may
+// still read (clear, undo, load) first waits for the GPU to finish.
+void setEvents(const VkContext& ctx, Renderer& r, const std::vector<GpuEvent>& events, size_t firstChanged);
 
 // Copies the accumulated image back to the CPU and writes the average (sum / count) to a
 // NumPy .npy file: height x width x 3 float32 RGB. Call after at least one frame, with

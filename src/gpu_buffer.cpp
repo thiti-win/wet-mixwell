@@ -27,12 +27,13 @@ void destroyBuffer(const VkContext& ctx, GpuBuffer& buf) {
     vmaDestroyBuffer(ctx.allocator, buf.buffer, buf.memory);
 }
 
-void writeBuffer(const VkContext& ctx, GpuBuffer& buf, const void* data, VkDeviceSize bytes) {
-    if (bytes > buf.size) throw std::runtime_error("writeBuffer: data larger than the buffer");
-    std::memcpy(buf.mapped, data, static_cast<size_t>(bytes));
+void writeBuffer(const VkContext& ctx, GpuBuffer& buf, const void* data, VkDeviceSize bytes,
+                 VkDeviceSize offset) {
+    if (offset + bytes > buf.size) throw std::runtime_error("writeBuffer: data doesn't fit in the buffer");
+    std::memcpy(static_cast<char*>(buf.mapped) + offset, data, static_cast<size_t>(bytes));
     // Some memory types need an explicit "flush" before the GPU sees CPU writes;
     // VMA does nothing here if this memory doesn't.
-    check(vmaFlushAllocation(ctx.allocator, buf.memory, 0, bytes), "flush buffer");
+    check(vmaFlushAllocation(ctx.allocator, buf.memory, offset, bytes), "flush buffer");
 }
 
 const void* readBuffer(const VkContext& ctx, GpuBuffer& buf) {
