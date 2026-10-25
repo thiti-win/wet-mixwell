@@ -42,6 +42,7 @@ struct Renderer {
     ComputePass resolve;       // sum / count -> display image (shaders/resolve.comp)
     GpuTimer timer;            // GPU time of each pass
     uint32_t sampleCount = 0;  // samples summed in accum since the last reset
+    uint32_t maxSamples = 0;   // stop adding samples at this many (0 = no limit)
     uint64_t frameNumber = 0;
 };
 
@@ -57,6 +58,9 @@ void setEvents(const VkContext& ctx, Renderer& r, const std::vector<GpuEvent>& e
 // Sets the diffusivity D the walk uses. If it changed, the average restarts (it's only a
 // push constant, so nothing needs to be uploaded).
 void setDiffusivity(Renderer& r, float diffusivity);
+
+// Sets the canvas area shown (x0, y0, x1, y1). If it changed, the average restarts.
+void setView(Renderer& r, const float view[4]);
 
 // Copies the accumulated image back to the CPU and writes the average (sum / count) to a
 // NumPy .npy file: height x width x 3 float32 RGB. Call after at least one frame, with

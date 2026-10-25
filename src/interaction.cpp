@@ -4,6 +4,7 @@
 #include <imgui.h>
 
 #include <algorithm>
+#include <cmath>
 
 namespace {
 
@@ -29,7 +30,7 @@ void cursorOnCanvas(GLFWwindow* window, const float view[4], float out[2]) {
 
 GpuEvent makeComb(const BrushSettings& brush, const float view[4], CombDirection direction) {
     bool horizontal = direction == CombDirection::Right || direction == CombDirection::Left;
-    bool shifted = direction == CombDirection::Left || direction == CombDirection::Up;
+    bool shifted = brush.combShift && (direction == CombDirection::Left || direction == CombDirection::Up);
     float dx = direction == CombDirection::Right ? 1.0f : direction == CombDirection::Left ? -1.0f : 0.0f;
     float dy = direction == CombDirection::Down ? 1.0f : direction == CombDirection::Up ? -1.0f : 0.0f;
 
@@ -58,9 +59,8 @@ GpuEvent makeWait(float dt) {
     return wait;
 }
 
-size_t handleMouse(GLFWwindow* window, const float view[4], const BrushSettings& brush, MouseState& mouse,
-                   std::vector<GpuEvent>& events) {
-    size_t firstNew = events.size();
+void handleMouse(GLFWwindow* window, const float view[4], const BrushSettings& brush, MouseState& mouse,
+                 std::vector<GpuEvent>& events, std::vector<size_t>& undoMarks) {
     bool full = events.size() >= kMaxEvents;
     bool overPanel = ImGui::GetIO().WantCaptureMouse;   // clicks on the UI panel aren't for the canvas
     bool left = glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_LEFT) == GLFW_PRESS;
@@ -76,6 +76,7 @@ size_t handleMouse(GLFWwindow* window, const float view[4], const BrushSettings&
         drop.p0[1] = p[1];
         drop.p0[2] = brush.dropRadius;
         for (int c = 0; c < 3; ++c) drop.color[c] = brush.dropColor[c];
+        undoMarks.push_back(events.size());
         events.push_back(drop);
     }
     mouse.rightWasDown = right;
@@ -85,12 +86,15 @@ size_t handleMouse(GLFWwindow* window, const float view[4], const BrushSettings&
     if (left && !mouse.drawing) {
         if (!overPanel) {
             mouse.drawing = true;
+            mouse.strokeHasSegment = false;
             mouse.last[0] = p[0];
             mouse.last[1] = p[1];
         }
     } else if (left && mouse.drawing) {
         float dx = p[0] - mouse.last[0], dy = p[1] - mouse.last[1];
         if (dx * dx + dy * dy >= kMinStrokeStep * kMinStrokeStep && events.size() < kMaxEvents) {
+            if (!mouse.strokeHasSegment) undoMarks.push_back(events.size());   // undo removes the whole stroke
+            mouse.strokeHasSegment = true;
             GpuEvent segment;
             segment.type = kEventSegment;
             segment.p0[0] = mouse.last[0];
@@ -105,5 +109,44 @@ size_t handleMouse(GLFWwindow* window, const float view[4], const BrushSettings&
     } else if (!left) {
         mouse.drawing = false;
     }
-    return firstNew;
+}
+
+bool handleView(GLFWwindow* window, float view[4], MouseState& mouse, double scroll) {
+    bool overPanel = ImGui::GetIO().WantCaptureMouse;
+    float p[2];
+    cursorOnCanvas(window, view, p);
+    bool changed = false;
+
+    // Wheel: zoom around the cursor. Every corner moves toward (or away from) the point
+    // under the cursor by the same factor, so that point stays put. One notch = 15%.
+    if (scroll != 0.0 && !overPanel) {
+        float factor = std::pow(0.85f, static_cast<float>(scroll));
+        float height = (view[3] - view[1]) * factor;
+        if (height > 1e-5f && height < 100.0f) {   // beyond 1e-5, 32-bit positions get too coarse
+            for (int i = 0; i < 4; ++i) view[i] = p[i % 2] + (view[i] - p[i % 2]) * factor;
+            changed = true;
+        }
+    }
+
+    // Middle drag: pan. The canvas point grabbed at the press stays under the cursor.
+    bool middle = glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_MIDDLE) == GLFW_PRESS;
+    if (middle && !mouse.panning) {
+        if (!overPanel) {
+            mouse.panning = true;
+            mouse.grab[0] = p[0];
+            mouse.grab[1] = p[1];
+        }
+    } else if (middle && mouse.panning) {
+        float dx = mouse.grab[0] - p[0], dy = mouse.grab[1] - p[1];
+        if (dx != 0.0f || dy != 0.0f) {
+            view[0] += dx;
+            view[2] += dx;
+            view[1] += dy;
+            view[3] += dy;
+            changed = true;
+        }
+    } else if (!middle) {
+        mouse.panning = false;
+    }
+    return changed;
 }

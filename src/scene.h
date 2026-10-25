@@ -36,3 +36,8 @@ struct Scene {
 
 // Reads a scene file. Throws std::runtime_error with a readable message on problems.
 Scene loadScene(const std::string& path);
+
+// Writes a scene file that loadScene and the Python reference's load_scene can read.
+// Segments that continue each other (same eps, each starting where the last ended) are
+// written as one stroke again. Throws std::runtime_error if the file can't be written.
+void saveScene(const std::string& path, const Scene& scene, const std::string& comment);

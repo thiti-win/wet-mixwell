@@ -13,6 +13,7 @@
 //                 a window that can't be minimized can't pause the run)
 //   --replay K    start with an empty canvas and add the scene's events one by one, one
 //                 every K frames (watch a scene being built; uses the same path as drawing)
+//   --save-scene FILE  at exit, save the scene (events) as a JSON scene file
 #include "interaction.h"
 #include "renderer.h"
 #include "ui.h"
@@ -34,12 +35,14 @@
 namespace {
 bool g_windowResized = false;   // set by GLFW when the window size changes
 bool g_toggleVsync = false;     // set when the V key is pressed
-std::vector<int> g_keysPressed; // arrow keys and W pressed since the last frame
+std::vector<int> g_keysPressed; // other keys pressed since the last frame
+double g_scroll = 0.0;          // mouse wheel notches since the last frame
 }
 
 int main(int argc, char** argv) {
     std::string scenePath = "scenes/drops.json";
-    std::string savePath;   // empty = don't save
+    std::string savePath;        // empty = don't save the image
+    std::string saveScenePath;   // empty = don't save the scene
     VkExtent2D renderSize = kDefaultRenderSize;
     float view[4] = {};
     bool customView = false;
@@ -50,6 +53,7 @@ int main(int argc, char** argv) {
     for (int i = 1; i < argc; ++i) {
         if (std::strcmp(argv[i], "--scene") == 0 && i + 1 < argc) scenePath = argv[++i];
         else if (std::strcmp(argv[i], "--save") == 0 && i + 1 < argc) savePath = argv[++i];
+        else if (std::strcmp(argv[i], "--save-scene") == 0 && i + 1 < argc) saveScenePath = argv[++i];
         else if (std::strcmp(argv[i], "--frames") == 0 && i + 1 < argc) maxFrames = std::atol(argv[++i]);
         else if (std::strcmp(argv[i], "--no-vsync") == 0) vsync = false;
         else if (std::strcmp(argv[i], "--hidden") == 0) hidden = true;
@@ -87,6 +91,7 @@ int main(int argc, char** argv) {
             if (key == GLFW_KEY_V) g_toggleVsync = true;
             else g_keysPressed.push_back(key);   // handled in the frame loop
         });
+        glfwSetScrollCallback(window, [](GLFWwindow*, double, double notches) { g_scroll += notches; });
 
         VkContext ctx = createContext(window);
         int width = 0, height = 0;
@@ -94,9 +99,13 @@ int main(int argc, char** argv) {
         Swapchain swapchain = createSwapchain(ctx, width, height, vsync);
         Renderer renderer = createRenderer(ctx, scene, renderSize);
         if (customView) std::copy(std::begin(view), std::end(view), renderer.view);
+        float homeView[4];     // the starting view, for Reset view
+        std::copy(std::begin(renderer.view), std::end(renderer.view), homeView);
         initUi(ctx, window);   // after our GLFW callbacks, so ImGui forwards events to them
-        BrushSettings brush;
+        UiState ui;
+        ui.vsync = vsync;
         MouseState mouse;
+        std::vector<size_t> undoMarks;   // event count before each user action, for undo
 
         // Rebuild the swapchain at the current window size and vsync setting. While
         // minimized (size 0), wait for the window to come back instead of drawing.
@@ -116,15 +125,14 @@ int main(int argc, char** argv) {
         for (long frame = 0; !glfwWindowShouldClose(window) && frame != maxFrames; ++frame) {
             glfwPollEvents();
 
-            // Build this frame's UI panel. The vsync checkbox and the V key both change wantVsync.
+            // Build this frame's UI panel.
             ImGui_ImplVulkan_NewFrame();
             ImGui_ImplGlfw_NewFrame();
             ImGui::NewFrame();
-            bool wantVsync = vsync;
-            UiActions actions = buildUi(ctx, renderer, wantVsync, brush, scene.diffusivity);
+            UiActions actions = buildUi(ctx, renderer, ui, scene.diffusivity);
             ImGui::Render();
             // Keyboard shortcuts ask for the same things as the panel's buttons (ignored
-            // while the panel is using the keyboard, e.g. when typing a number).
+            // while the panel is using the keyboard, e.g. when typing a file name).
             for (int key : g_keysPressed) {
                 if (ImGui::GetIO().WantCaptureKeyboard) break;
                 if (key == GLFW_KEY_RIGHT) actions.comb = CombDirection::Right;
@@ -132,32 +140,76 @@ int main(int argc, char** argv) {
                 if (key == GLFW_KEY_DOWN) actions.comb = CombDirection::Down;
                 if (key == GLFW_KEY_UP) actions.comb = CombDirection::Up;
                 if (key == GLFW_KEY_W) actions.wait = true;
+                if (key == GLFW_KEY_Z) actions.undo = true;
             }
             g_keysPressed.clear();
             if (g_toggleVsync) {
                 g_toggleVsync = false;
-                wantVsync = !vsync;
+                ui.vsync = !ui.vsync;
             }
-            if (wantVsync != vsync) {
-                vsync = wantVsync;
+            if (ui.vsync != vsync) {
+                vsync = ui.vsync;
                 rebuildSwapchain();
             }
 
-            // Editing: Clear empties the canvas; combs, waits, the mouse and --replay add
-            // events at the end. The GPU then gets the new event list (only the new part
-            // is written).
+            // Changes that replace or shorten the event list: undo, clear, load.
+            if (actions.undo && !undoMarks.empty()) {
+                scene.events.resize(undoMarks.back());   // back to before the last action
+                undoMarks.pop_back();
+                setEvents(ctx, renderer, scene.events, scene.events.size());   // shorter: nothing to write
+            }
             if (actions.clear) {
                 scene.events.clear();
+                undoMarks.clear();
                 setEvents(ctx, renderer, scene.events, 0);
             }
+            if (actions.load) {
+                try {
+                    scene = loadScene(ui.scenePath);
+                    std::copy(std::begin(scene.baseColor), std::end(scene.baseColor), renderer.baseColor);
+                    undoMarks.clear();
+                    setEvents(ctx, renderer, scene.events, 0);
+                    ui.status = "loaded " + std::to_string(scene.events.size()) + " events";
+                } catch (const std::exception& e) {
+                    ui.status = e.what();
+                }
+            }
+            if (actions.save) {
+                try {
+                    saveScene(ui.scenePath, scene, "Saved from the Wet Mixwell app.");
+                    ui.status = "saved " + std::to_string(scene.events.size()) + " events";
+                } catch (const std::exception& e) {
+                    ui.status = e.what();
+                }
+            }
+
+            // Changes that add events at the end: combs, waits, the mouse, --replay. Each user
+            // action first records where it starts, so undo can remove it as a whole. The GPU
+            // then gets the new event list (only the new part is written).
             size_t firstNew = scene.events.size();
-            if (actions.comb && scene.events.size() < kMaxEvents)
-                scene.events.push_back(makeComb(brush, renderer.view, *actions.comb));
-            if (actions.wait && scene.events.size() < kMaxEvents) scene.events.push_back(makeWait(brush.waitDt));
-            handleMouse(window, renderer.view, brush, mouse, scene.events);
+            if (actions.comb && scene.events.size() < kMaxEvents) {
+                undoMarks.push_back(scene.events.size());
+                scene.events.push_back(makeComb(ui.brush, renderer.view, *actions.comb));
+            }
+            if (actions.wait && scene.events.size() < kMaxEvents) {
+                undoMarks.push_back(scene.events.size());
+                scene.events.push_back(makeWait(ui.brush.waitDt));
+            }
+            handleMouse(window, renderer.view, ui.brush, mouse, scene.events, undoMarks);
             if (replayed < toReplay.size() && frame % replayEvery == 0)   // --replay: next event
                 scene.events.push_back(toReplay[replayed++]);
             if (firstNew < scene.events.size()) setEvents(ctx, renderer, scene.events, firstNew);
+
+            // View and samples: wheel zoom, middle-drag pan, Reset view; the sample limit and
+            // Restart (both only change how the average is built).
+            float newView[4];
+            std::copy(std::begin(renderer.view), std::end(renderer.view), newView);
+            if (actions.resetView) std::copy(std::begin(homeView), std::end(homeView), newView);
+            handleView(window, newView, mouse, g_scroll);
+            g_scroll = 0.0;
+            setView(renderer, newView);
+            renderer.maxSamples = static_cast<uint32_t>(ui.maxSamples);
+            if (actions.restart) renderer.sampleCount = 0;
 
             // D = 0 preview: while a stroke is being drawn, no diffusion, so the picture stays
             // sharp and noise-free; on release the real D returns and the average restarts.
@@ -175,6 +227,10 @@ int main(int argc, char** argv) {
             saveImage(ctx, renderer, savePath);
             std::printf("saved %ux%u image, %u samples per pixel, to %s\n", renderSize.width, renderSize.height,
                         renderer.sampleCount, savePath.c_str());
+        }
+        if (!saveScenePath.empty()) {
+            saveScene(saveScenePath, scene, "Saved by wet_mixwell --save-scene.");
+            std::printf("saved scene (%zu events) to %s\n", scene.events.size(), saveScenePath.c_str());
         }
         if (timerSampleCount(renderer.timer) > 0)   // none when only 1-2 frames ran (still in flight)
             timings = "GPU time per pass, median of " + std::to_string(timerSampleCount(renderer.timer)) +

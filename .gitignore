@@ -21,10 +21,12 @@ __pycache__/
 
 # runtime files the app writes
 imgui.ini
+scenes/my_*.json
 captures/*.rdc
 
 # local notes, not part of the repo
 AI_LOG.md
 CLAUDE.md
+progress.md
 .claude/
 /docs

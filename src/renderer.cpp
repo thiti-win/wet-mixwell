@@ -126,8 +126,9 @@ void setEvents(const VkContext& ctx, Renderer& r, const std::vector<GpuEvent>& e
     if (events.size() > kMaxEvents) throw std::runtime_error("setEvents: more than kMaxEvents events");
     // Frames still on the GPU may read up to the largest count a slot was submitted with.
     // Writing below that would change data under their feet, so then wait for the GPU first.
+    // (Only shortening the list, as undo and clear do, writes nothing and needn't wait.)
     uint32_t inUse = *std::max_element(std::begin(r.slotEventCount), std::end(r.slotEventCount));
-    if (firstChanged < inUse) {
+    if (firstChanged < events.size() && firstChanged < inUse) {
         check(vkDeviceWaitIdle(ctx.device.device), "wait for GPU before changing events");
         std::fill(std::begin(r.slotEventCount), std::end(r.slotEventCount), 0u);   // nothing in flight now
     }
@@ -142,6 +143,12 @@ void setDiffusivity(Renderer& r, float diffusivity) {
     if (diffusivity == r.diffusivity) return;
     r.diffusivity = diffusivity;
     r.sampleCount = 0;   // the picture changed: start a new average
+}
+
+void setView(Renderer& r, const float view[4]) {
+    if (std::equal(view, view + 4, r.view)) return;
+    std::copy(view, view + 4, r.view);
+    r.sampleCount = 0;   // different pixels now: start a new average
 }
 
 void saveImage(const VkContext& ctx, const Renderer& r, const std::string& path) {
@@ -262,34 +269,38 @@ bool drawFrame(const VkContext& ctx, Swapchain& sc, Renderer& r, ImDrawData* ui)
     check(vkBeginCommandBuffer(f.cmd, &begin), "begin command buffer");
     timerFrameStart(r.timer, f.cmd, slot);
 
-    // 3a. Accumulation image: this frame's walk adds to what the previous frame's walk wrote
-    //     (and the previous resolve read), so that work must finish first. It was compute
-    //     work, so this barrier doesn't make the walk wait for the swapchain image. For the
-    //     first sample after a reset, the old contents don't matter (UNDEFINED).
-    uint32_t sampleIndex = r.sampleCount + 1;
-    transitionImage(f.cmd, r.accum.image, sampleIndex == 1 ? VK_IMAGE_LAYOUT_UNDEFINED : VK_IMAGE_LAYOUT_GENERAL,
-                    VK_IMAGE_LAYOUT_GENERAL,
-                    VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
-                    VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
-                    VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
-
-    // 3b. Walk: one new sample per pixel, added to the sum. Each workgroup covers 8 x 8
-    //     pixels (local_size in the shader), so round the counts up to cover the edges.
-    vkCmdBindPipeline(f.cmd, VK_PIPELINE_BIND_POINT_COMPUTE, r.walk.pipeline);
-    vkCmdBindDescriptorSets(f.cmd, VK_PIPELINE_BIND_POINT_COMPUTE, r.walk.layout, 0, 1, &r.walk.set, 0, nullptr);
-    WalkPush push{};
-    std::copy(std::begin(r.view), std::end(r.view), push.view);
-    std::copy(std::begin(r.baseColor), std::end(r.baseColor), push.baseColor);
-    r2Jitter(sampleIndex, push.jitter);
-    push.eventCount = r.eventCount;
-    r.slotEventCount[slot] = r.eventCount;   // this frame will read events [0, eventCount)
-    push.sampleIndex = sampleIndex;
-    push.diffusivity = r.diffusivity;
-    vkCmdPushConstants(f.cmd, r.walk.layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(push), &push);
+    // Add a sample this frame, unless the average already has maxSamples (0 = no limit).
     uint32_t groupsX = (r.renderSize.width + 7) / 8, groupsY = (r.renderSize.height + 7) / 8;
-    vkCmdDispatch(f.cmd, groupsX, groupsY, 1);
-    timerPassEnd(r.timer, f.cmd, slot, kPassWalk);
-    r.sampleCount = sampleIndex;
+    bool addSample = r.maxSamples == 0 || r.sampleCount < r.maxSamples;
+    r.slotEventCount[slot] = addSample ? r.eventCount : 0;   // this frame reads events [0, count)
+    if (addSample) {
+        // 3a. Accumulation image: this frame's walk adds to what the previous frame's walk
+        //     wrote (and the previous resolve read), so that work must finish first. It was
+        //     compute work, so this barrier doesn't make the walk wait for the swapchain
+        //     image. For the first sample after a reset, the old contents don't matter.
+        uint32_t sampleIndex = r.sampleCount + 1;
+        transitionImage(f.cmd, r.accum.image, sampleIndex == 1 ? VK_IMAGE_LAYOUT_UNDEFINED : VK_IMAGE_LAYOUT_GENERAL,
+                        VK_IMAGE_LAYOUT_GENERAL,
+                        VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
+                        VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                        VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
+
+        // 3b. Walk: one new sample per pixel, added to the sum. Each workgroup covers 8 x 8
+        //     pixels (local_size in the shader), so round the counts up to cover the edges.
+        vkCmdBindPipeline(f.cmd, VK_PIPELINE_BIND_POINT_COMPUTE, r.walk.pipeline);
+        vkCmdBindDescriptorSets(f.cmd, VK_PIPELINE_BIND_POINT_COMPUTE, r.walk.layout, 0, 1, &r.walk.set, 0, nullptr);
+        WalkPush push{};
+        std::copy(std::begin(r.view), std::end(r.view), push.view);
+        std::copy(std::begin(r.baseColor), std::end(r.baseColor), push.baseColor);
+        r2Jitter(sampleIndex, push.jitter);
+        push.eventCount = r.eventCount;
+        push.sampleIndex = sampleIndex;
+        push.diffusivity = r.diffusivity;
+        vkCmdPushConstants(f.cmd, r.walk.layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(push), &push);
+        vkCmdDispatch(f.cmd, groupsX, groupsY, 1);
+        r.sampleCount = sampleIndex;
+    }
+    timerPassEnd(r.timer, f.cmd, slot, kPassWalk);   // about 0 ms on frames without a new sample
 
     // 3c. Resolve: average = sum / count, into the display image. The walk's writes must
     //     finish before resolve reads them. The display image's old contents don't matter,

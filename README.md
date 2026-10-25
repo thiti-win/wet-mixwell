@@ -7,7 +7,8 @@ Status: Vulkan skeleton done (GPU timings per pass in an on-screen panel). Marbl
 GPU matches the Python reference (ink drops, combs, strokes, smooth edges from averaging
 jittered samples). Ink diffusion works: it matches the exact answer for a spreading edge,
 and the Python reference (statistically) when mixed with stirring. Interactive marbling
-works: strokes, ink drops, combs, waits and a diffusion slider. Next: undo, saving scenes.
+works: strokes, ink drops, combs, waits, a diffusion slider, undo, saving and loading
+scenes, zoom and pan. Next: the midpoint package (timing table, frame capture).
 
 ## Build and run
 
@@ -29,8 +30,14 @@ Drawing: **left-drag** draws a stroke, **right-click** drops ink, the **arrow ke
 panel's buttons) pull a comb across the canvas in that direction (Right then Left gives the
 Gel-Git pattern), and **W** (or the Wait button) lets time pass so the ink spreads. The
 panel sets the drop radius and color, stroke and tine widths, tine spacing, the wait length
-and the diffusivity D; **Clear canvas** starts over. While a stroke is being drawn, D is
-treated as 0, so the preview stays sharp; the real D returns when the mouse is released.
+and the diffusivity D; **Z** (or Undo) removes the last action (a whole stroke, drop, comb
+or wait), **Clear canvas** starts over, and **Save / Load** write and read scene files.
+While a stroke is being drawn, D is treated as 0, so the preview stays sharp; the real D
+returns when the mouse is released. The **mouse wheel** zooms around the cursor and
+**middle-drag** pans: the picture is recomputed from the events, so it stays sharp at any
+zoom. Under "View and samples", **max samples** with **Restart average** shows how the
+average builds up (1 sample: grainy with D > 0). Unticking "shift Left/Up" makes a Left comb
+run in a Right comb's tracks, and it undoes it exactly (marbling flow is reversible).
 `scenes/stones.json` (60 ink drops) is a good starting canvas.
 
 Debug builds run with the Vulkan validation layer and synchronization validation on and
@@ -43,7 +50,8 @@ X1 Y1` sets the canvas area shown (default: the full canvas height, centered); `
 quits after N frames; `--save FILE` saves the averaged image as a NumPy `.npy` file at exit
 (after 1 frame unless `--frames` is given); `--hidden` renders into an invisible window (used
 by the test tools); `--replay K` starts empty and adds the scene's events one by one, every K
-frames; `--no-vsync` starts with vsync off. Key **V**
+frames; `--save-scene FILE` saves the scene's events at exit; `--no-vsync` starts with vsync
+off. Key **V**
 or the panel's checkbox toggles vsync. The on-screen panel shows the GPU time of each pass
 (median of the last 300 frames, from GPU timestamp queries); the same numbers are printed
 at exit.
