@@ -1,0 +1,77 @@
+"""
+GPU timing table: runs the Release app on several scenes at 1920x1080 with vsync off and
+reports the median GPU time of each pass over the last 300 frames (GPU timestamp queries).
+
+Usage, from the repo folder after `cmake --workflow --preset release`:
+  python tools/benchmark.py [--frames 2000] [--exe build/Release/wet_mixwell.exe]
+
+Measure plugged in, with no other program using the GPU: on battery or next to another GPU
+program the same scenes take about 2x longer. The tool checks both and writes the
+conditions next to the table (build/benchmark.md).
+"""
+import argparse
+import re
+import subprocess
+import sys
+from datetime import date
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+SCENES = ["drops", "stones", "combs", "stroke", "marbling", "diffusion", "heavy"]
+PASSES = ["walk", "resolve", "copy to screen", "UI overlay"]
+
+
+def conditions():
+    """GPU, driver, power source and other GPU programs, as (text, warnings)."""
+    query = ["nvidia-smi", "--query-gpu=name,driver_version", "--format=csv,noheader"]
+    gpu = subprocess.run(query, capture_output=True, text=True).stdout.strip()
+    others = subprocess.run(["nvidia-smi", "--query-compute-apps=name", "--format=csv,noheader"],
+                            capture_output=True, text=True).stdout.strip()
+    battery = subprocess.run(["powershell", "-NoProfile", "-Command",
+                              "(Get-CimInstance Win32_Battery | Select-Object -First 1).BatteryStatus"],
+                             capture_output=True, text=True).stdout.strip()
+    power = {"1": "on battery", "2": "plugged in"}.get(battery, f"unknown ({battery or 'no battery'})")
+    warnings = []
+    if power == "on battery":
+        warnings.append("on battery: the GPU is power-limited, times will be too high")
+    if others:
+        warnings.append(f"other programs are using the GPU: {others}")
+    text = f"{gpu} | power: {power} | other GPU programs: {others or 'none'} | {date.today()}"
+    return text, warnings
+
+
+def run_scene(exe, scene, frames):
+    cmd = [str(exe), "--scene", f"scenes/{scene}.json", "--frames", str(frames), "--no-vsync", "--hidden"]
+    out = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True).stdout
+    events = int(re.search(r"\((\d+) events\)", out).group(1))
+    summary = out.split("):", 1)[1].splitlines()[0]          # "walk 1.5 ms | resolve 0.05 ms | ..."
+    times = {name.strip(): float(ms) for name, ms in re.findall(r"([a-zA-Z ]+?) ([\d.]+) ms", summary)}
+    return events, [times[p] for p in PASSES]
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--frames", type=int, default=2000)
+    parser.add_argument("--exe", type=Path, default=ROOT / "build" / "Release" / "wet_mixwell.exe")
+    args = parser.parse_args()
+
+    env, warnings = conditions()
+    for w in warnings:
+        print(f"WARNING: {w}")
+    lines = [f"GPU time per pass in ms (1920x1080, 1 sample per pixel per frame, vsync off, median of "
+             f"the last 300 of {args.frames} frames, Release build)", "", env, "",
+             "| Scene | Events | " + " | ".join(PASSES) + " | Sum |",
+             "| --- | ---: |" + " ---: |" * (len(PASSES) + 1)]
+    for scene in SCENES:
+        events, times = run_scene(args.exe.resolve(), scene, args.frames)
+        lines.append(f"| `{scene}.json` | {events} | " + " | ".join(f"{t:.3f}" for t in times) + f" | {sum(times):.3f} |")
+        print(lines[-1])
+    if warnings:
+        lines += [""] + [f"WARNING: {w}" for w in warnings]
+    out = ROOT / "build" / "benchmark.md"
+    out.write_text("\n".join(lines) + "\n")
+    print(f"\n{env}\nwritten to {out}")
+
+
+if __name__ == "__main__":
+    main()

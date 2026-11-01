@@ -33,9 +33,10 @@ from scene_io import load_scene        # noqa: E402
 # that pixel landed on a different color.
 TOLERANCE = 1e-4
 # A sample lying almost exactly on a color edge can land on the other side (32-bit GPU vs
-# 64-bit Python). Allowed: this share of all samples (pixels x samples per pixel); the worst
-# real result so far is 8e-6 (marbling.json), so this keeps a margin of about 4x.
-MAX_FLIP_FRACTION = 3e-5
+# 64-bit Python). That can only happen near edges, so the differing pixels are counted
+# relative to the pixels near edges. Calibration (README): real scenes give 4e-5 to 2.5e-4,
+# a sample sequence off by one gives 3e-2 to 7e-2; this limit sits about 10x from both.
+MAX_EDGE_FLIP_RATE = 3e-3
 # D > 0. RMSE(GPU, Python) / RMSE(Python seed 1, Python seed 2) must stay below this.
 MAX_NOISE_RATIO = 1.1
 
@@ -59,16 +60,35 @@ def reference_image(scene, width, height, spp, seed):
     return image
 
 
+def near_edges(ref, radius=2):
+    """Pixels with a color change within `radius` pixels in the reference image. Only there
+    can a sample land on a different color (a boundary must pass close to it)."""
+    h, w, _ = ref.shape
+    pad = np.pad(ref, ((radius, radius), (radius, radius), (0, 0)), mode="edge")
+    edge = np.zeros((h, w), bool)
+    for dy in range(2 * radius + 1):
+        for dx in range(2 * radius + 1):
+            edge |= np.abs(pad[dy:dy + h, dx:dx + w] - ref).max(axis=2) > TOLERANCE
+    return edge
+
+
 def check_exact(gpu, ref, samples):
-    """D = 0: count the pixels where some sample landed on a different color."""
+    """D = 0: count the pixels where some sample landed on a different color, relative to
+    the number of pixels near color edges. Differing pixels away from visible edges are
+    reported too: they are expected only for streaks thinner than the sample spacing,
+    which the reference's own samples can miss."""
     err = np.abs(gpu - ref).max(axis=2)             # worst color channel, per pixel
     bad = err > TOLERANCE
-    allowed = MAX_FLIP_FRACTION * bad.size * samples
+    edge = near_edges(ref)
+    off_edge = bad & ~edge
+    rate = bad.sum() / max(edge.sum(), 1)
     print(f"{samples} samples per pixel | max error {err.max():.2e} | mean error {err.mean():.2e}")
     print(f"pixels differing by more than {TOLERANCE:g}: {bad.sum()} of {bad.size} "
-          f"(allowed: {allowed:.0f}, i.e. {MAX_FLIP_FRACTION:g} of all samples)")
+          f"({off_edge.sum()} of them away from visible edges)")
+    print(f"pixels near color edges: {edge.sum()}; differing / edge pixels: {rate:.1e} "
+          f"(PASS if <= {MAX_EDGE_FLIP_RATE:g})")
     title = f"|GPU - Python| (circled: > {TOLERANCE:g}, {bad.sum()} px)"
-    return bad.sum() <= allowed, err, bad, title
+    return rate <= MAX_EDGE_FLIP_RATE, err, bad, title
 
 
 def check_random(gpu, ref, ref2, samples):
@@ -128,6 +148,7 @@ def main():
     if samples != spp:
         print(f"note: the app accumulated {samples} samples (asked for {spp}); Python uses {samples}")
     ref = reference_image(scene, width, height, samples, seed=1)
+    np.save(out_dir / f"{name}_python.npy", ref)
     if random:
         ref2 = reference_image(scene, width, height, samples, seed=2)
         passed, err, bad, title = check_random(gpu, ref, ref2, samples)
