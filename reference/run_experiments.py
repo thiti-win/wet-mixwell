@@ -118,15 +118,21 @@ def test_diffusion_edge():
 # ---------------------------------------------------------------------------
 # Test 4: incompressibility, an ink drop keeps its area after 20 strokes
 # ---------------------------------------------------------------------------
-def test_area():
+def area_scene():
+    """T4: one white drop (radius 0.12) in the middle, then 20 random short strokes over it."""
     rng = np.random.default_rng(7)
-    R = 0.12
-    drop = Drop((0.5, 0.5), R, (1.0, 1.0, 1.0))
+    drop = Drop((0.5, 0.5), 0.12, (1.0, 1.0, 1.0))
     strokes = []
     for _ in range(20):
         a = rng.uniform(0.3, 0.7, 2)
         b = np.clip(a + rng.uniform(-0.2, 0.2, 2), 0.25, 0.75)
         strokes.append(Stroke([a, b], eps=0.02))
+    return drop, strokes
+
+
+def test_area():
+    drop, strokes = area_scene()
+    R = drop.radius
     black = lambda q: np.zeros((len(q), 3))
     n = 256 if QUICK else 512
     def area(events, cutoff):

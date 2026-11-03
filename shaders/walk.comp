@@ -42,6 +42,8 @@ layout(push_constant) uniform Push {
     uint eventCount;
     uint sampleIndex;   // 1 for the first sample after a reset, then 2, 3, ...
     float diffusivity;  // D: how fast ink spreads during waits (0 = no spreading)
+    float strokeCutoff; // strokes: no drift beyond this many eps from a segment (default 20;
+                        // the paper uses 10; a huge value = no cutoff)
 } pc;
 
 // ---- Waits: random numbers for the diffusion step ----
@@ -110,7 +112,6 @@ float xi(float eta) {
 
 // ---- Strokes: brush kernel + Algorithm 1 (Mixwell Sec. 4-5; rd_segment in mixwell_ref.py) ----
 const float STROKE_ALPHA = 0.1;      // step size: the tip moves alpha * max(eps, |r|) per step
-const float STROKE_CUTOFF = 20.0;    // no drift beyond 20 eps from a segment (paper: 10; see HANDOFF)
 const int STROKE_MAX_STEPS = 2048;   // safety cap, so a bad input can't hang the GPU
 
 // The brush kernel in the tip's frame (eqs. 25-27): when the tip moves by v, paint at
@@ -139,7 +140,7 @@ vec2 undoSegment(vec2 p, vec2 a, vec2 b, float eps) {
 
     // Localization (Sec. 5.4.2): far from the segment the drift is set to zero, faded out
     // smoothly over the last 25% of the cutoff distance. Far points also skip all the work.
-    float maxDistance = STROKE_CUTOFF * eps;
+    float maxDistance = pc.strokeCutoff * eps;
     float distance = distanceToSegment(p, a, b);
     if (distance >= maxDistance) return p;
     float weight = 1.0 - smoothstep(0.75 * maxDistance, maxDistance, distance);
@@ -204,7 +205,7 @@ vec3 walkBack(vec2 p, ivec2 pixel) {
             // aabb holds the box around this piece and all earlier pieces of the stroke. If p
             // is farther than the cutoff from that box, none of them can move it: skip them all.
             vec4 box = events[i].aabb;
-            float maxDistance = STROKE_CUTOFF * eps;
+            float maxDistance = pc.strokeCutoff * eps;
             if (any(lessThan(p, box.xy - maxDistance)) || any(greaterThan(p, box.zw + maxDistance)))
                 i = int(events[i].strokeStart);          // the loop's --i then moves before the stroke
             else

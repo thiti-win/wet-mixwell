@@ -40,8 +40,9 @@ def conditions():
     return text, warnings
 
 
-def run_scene(exe, scene, frames):
-    cmd = [str(exe), "--scene", f"scenes/{scene}.json", "--frames", str(frames), "--no-vsync", "--hidden"]
+def run_scene(exe, scene, frames, extra=()):
+    """extra: more app options, e.g. ("--cutoff", "10")."""
+    cmd = [str(exe), "--scene", f"scenes/{scene}.json", "--frames", str(frames), "--no-vsync", "--hidden", *extra]
     out = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True).stdout
     events = int(re.search(r"\((\d+) events\)", out).group(1))
     summary = out.split("):", 1)[1].splitlines()[0]          # "walk 1.5 ms | resolve 0.05 ms | ..."

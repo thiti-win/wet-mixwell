@@ -15,6 +15,8 @@
 //                 every K frames (watch a scene being built; uses the same path as drawing)
 //   --save-scene FILE  at exit, save the scene (events) as a JSON scene file
 //   --pipeline-stats   print the compiler's statistics for the shaders (registers, ...)
+//   --cutoff C    strokes move nothing beyond C eps from a segment (default 20; "none"
+//                 turns the cutoff off). For the cutoff experiments.
 #include "interaction.h"
 #include "renderer.h"
 #include "ui.h"
@@ -52,6 +54,7 @@ int main(int argc, char** argv) {
     bool hidden = false;
     bool pipelineStats = false;
     long replayEvery = 0;   // 0 = no replay
+    float strokeCutoff = kDefaultStrokeCutoff;
     for (int i = 1; i < argc; ++i) {
         if (std::strcmp(argv[i], "--scene") == 0 && i + 1 < argc) scenePath = argv[++i];
         else if (std::strcmp(argv[i], "--save") == 0 && i + 1 < argc) savePath = argv[++i];
@@ -60,6 +63,10 @@ int main(int argc, char** argv) {
         else if (std::strcmp(argv[i], "--no-vsync") == 0) vsync = false;
         else if (std::strcmp(argv[i], "--hidden") == 0) hidden = true;
         else if (std::strcmp(argv[i], "--pipeline-stats") == 0) pipelineStats = true;
+        else if (std::strcmp(argv[i], "--cutoff") == 0 && i + 1 < argc) {
+            ++i;
+            strokeCutoff = std::strcmp(argv[i], "none") == 0 ? kNoStrokeCutoff : static_cast<float>(std::atof(argv[i]));
+        }
         else if (std::strcmp(argv[i], "--replay") == 0 && i + 1 < argc) replayEvery = std::atol(argv[++i]);
         else if (std::strcmp(argv[i], "--size") == 0 && i + 2 < argc) {
             renderSize.width = static_cast<uint32_t>(std::atol(argv[++i]));
@@ -102,6 +109,7 @@ int main(int argc, char** argv) {
         Swapchain swapchain = createSwapchain(ctx, width, height, vsync);
         Renderer renderer = createRenderer(ctx, scene, renderSize);
         if (customView) std::copy(std::begin(view), std::end(view), renderer.view);
+        renderer.strokeCutoff = strokeCutoff;
         if (pipelineStats) {
             printPipelineStatistics(ctx, renderer.walk, "walk");
             printPipelineStatistics(ctx, renderer.resolve, "resolve");

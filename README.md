@@ -54,7 +54,9 @@ quits after N frames; `--save FILE` saves the averaged image as a NumPy `.npy` f
 by the test tools); `--replay K` starts empty and adds the scene's events one by one, every K
 frames; `--save-scene FILE` saves the scene's events at exit; `--no-vsync` starts with vsync
 off; `--pipeline-stats` prints what the driver's compiler made of each shader (registers per
-thread, binary size), if the GPU supports `VK_KHR_pipeline_executable_properties`. Key **V**
+thread, binary size), if the GPU supports `VK_KHR_pipeline_executable_properties`;
+`--cutoff C` sets how far strokes reach, in units of their eps (default 20; `none` turns
+the cutoff off). Key **V**
 or the panel's checkbox toggles vsync. The on-screen panel shows the GPU time of each pass
 (median of the last 300 frames, from GPU timestamp queries); the same numbers are printed
 at exit.
@@ -85,7 +87,7 @@ python reference/run_experiments.py quick
 ## Checking the GPU against Python
 
 ```
-python tools/compare.py scenes/marbling.json [--size 960 540] [--spp 4]
+python tools/compare.py scenes/marbling.json [--size 960 540] [--spp 4] [--cutoff 20]
 ```
 
 Runs the app for `spp` frames with `--save` (one jittered sample per pixel per frame,
@@ -247,6 +249,38 @@ Spreading between the combs does not: the second comb stretches the already-spre
 into thin streaks again, which a blur cannot produce. At 256x256 with 256 samples the GPU
 gives the same numbers as the Python reference's F3 (0.0455, 0.0126, noise 0.0121). The
 figure (the four images and both difference maps) goes to `build/physics_vs_blur/`.
+
+## Ablation: how far strokes reach (the cutoff)
+
+```
+python tools/cutoff_ablation.py [--size 1024] [--spp 16]
+```
+
+A stroke moves nothing farther than the cutoff (in units of its eps) from it; its flow
+fades out over the last 25% of that distance. Far pixels then skip the stroke's work, but
+the faded flow is no longer exactly incompressible, so ink areas can change. The tool
+measures both sides on the GPU: the area of one white drop after 20 random strokes over it
+(`scenes/area.json`, the Python reference's test T4; area = mean brightness, the canvas is
+1 x 1), and the walk time at 1920x1080 as in the timing table (2026-11-03):
+
+| Cutoff | Drop area change | `area.json` | `stroke.json` | `marbling.json` | `drawn.json` | `scribbles.json` | `heavy.json` |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 10 eps (the paper's) | +2.80% | 0.552 | 0.257 | 1.481 | 1.515 | 2.622 | 4.399 |
+| 20 eps (ours) | +0.05% | 0.894 | 0.378 | 1.929 | 2.313 | 6.901 | 5.302 |
+| none | -0.01% | 1.685 | 0.412 | 2.035 | 9.382 | 27.913 | 5.428 |
+
+(Area at 1024x1024 with 16 samples; walk times in ms.) The target was an area change of at
+most 0.5%: 20 eps meets it and 10 eps does not, while having no cutoff barely changes the
+area further. Speed-wise the cutoff matters most for long strokes with a fine brush: without
+it, `drawn.json` and `scribbles.json` are 4x slower than with 20 eps, because every pixel
+then works through every segment. Going from 20 to 10 eps is another 1.5-2.6x faster on
+the stroke scenes, at the cost of the 2.8% area error. `heavy.json` hardly changes: its
+wide strokes reach almost every pixel either way. GPU and Python agree at every cutoff: with
+`--cutoff 10`, `20` and `none`, `compare.py` passes on `area.json` (no differing pixels) and
+`marbling.json`, and at T4's own setting (512x512, 4 samples) the GPU gives exactly T4's
+numbers (+2.77%, +0.05%, -0.02%). A figure of the drop with each cutoff and the differences
+goes to `build/cutoff_ablation/`: at 10 eps the whole outline sits slightly outside the
+uncut one.
 
 ## Data and licenses
 

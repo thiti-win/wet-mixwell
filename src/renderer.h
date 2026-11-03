@@ -14,6 +14,8 @@
 // window. That way GPU timings don't depend on the window size. The proposal's target is
 // 1080p, so that is the default.
 constexpr VkExtent2D kDefaultRenderSize = {1920, 1080};
+constexpr float kDefaultStrokeCutoff = 20.0f;   // strokes move nothing beyond 20 eps from a segment
+constexpr float kNoStrokeCutoff = 1e30f;        // "no cutoff": farther than anything on the canvas
 
 // The CPU may record frame N+1 while the GPU still runs frame N. Each of these
 // "frames in flight" has its own command buffer and sync objects.
@@ -37,6 +39,7 @@ struct Renderer {
     uint32_t slotEventCount[kFramesInFlight] = {};   // the count each frame slot was last submitted with
     float baseColor[4] = {};   // paper color
     float diffusivity = 0.0f;  // D: how fast ink spreads during waits
+    float strokeCutoff = kDefaultStrokeCutoff;   // in units of the stroke's eps
     float view[4] = {};        // canvas area shown in the image: x0, y0 (top-left), x1, y1 (bottom-right)
     ComputePass walk;          // the backward walk, one sample per pixel (shaders/walk.comp)
     ComputePass resolve;       // sum / count -> display image (shaders/resolve.comp)
