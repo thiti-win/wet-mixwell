@@ -222,6 +222,32 @@ with 64 samples (the default). A spread missing its factor 2 gives 1.27 and fail
 Generated scenes (`combs.json`, ...) come from `python tools/make_scenes.py`, which uses the
 same helpers as the reference figures.
 
+## Ink spreading vs a plain blur
+
+```
+python tools/physics_vs_blur.py [--size 512] [--spp 1024]
+```
+
+Is spreading ink just a blur? Only if nothing moves the ink afterwards. The tool renders
+the same drops and combs three ways on the GPU: spreading during the waits between the
+combs (`diffusion.json`), the same total spreading after the last comb
+(`diffusion_end.json`), and no spreading followed by a Gaussian blur of the same width
+(sigma = sqrt(2 D T), T the total wait time). Each spread image is compared with the blur
+relative to its own random noise. The noise is measured from the GPU runs: the first n/2
+samples of an n-sample run are the same as in an n/2-sample run, so 2 x (n-sample image) -
+(n/2-sample image) is the average of the second half alone, an independent copy.
+
+| Size, samples | Spread between the combs vs blur | Spread after the last comb vs blur |
+| --- | --- | --- |
+| 512x512, 1024 | RMSE 0.0456 = 7.6x its noise (0.0060) | RMSE 0.0063 = 1.0x its noise (0.0063) |
+| 256x256, 256 (Python's F3 setting) | 0.0454 = 3.8x noise (0.0121) | 0.0125 = 1.0x noise (0.0125) |
+
+Spreading after the last comb equals the blur within the noise, as the math predicts.
+Spreading between the combs does not: the second comb stretches the already-spread edges
+into thin streaks again, which a blur cannot produce. At 256x256 with 256 samples the GPU
+gives the same numbers as the Python reference's F3 (0.0455, 0.0126, noise 0.0121). The
+figure (the four images and both difference maps) goes to `build/physics_vs_blur/`.
+
 ## Data and licenses
 
 - No datasets: all scenes and colors are procedural.
