@@ -17,7 +17,7 @@ from datetime import date
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-SCENES = ["drops", "stones", "combs", "stroke", "marbling", "diffusion", "heavy"]
+SCENES = ["drops", "stones", "combs", "stroke", "drawn", "scribbles", "marbling", "diffusion", "heavy"]
 PASSES = ["walk", "resolve", "copy to screen", "UI overlay"]
 
 

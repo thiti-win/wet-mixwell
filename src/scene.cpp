@@ -2,6 +2,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <charconv>
 #include <cmath>
 #include <cstdlib>
@@ -32,11 +33,33 @@ ordered_json numbers(const float* values, size_t n) {
     return array;
 }
 
-// Does segment b continue segment a (same width, starting where a ended)?
+// Is segment b part of the same stroke as segment a?
 bool continues(const GpuEvent& a, const GpuEvent& b) {
-    return b.type == kEventSegment && b.p1[2] == a.p1[2] && b.p0[0] == a.p0[2] && b.p0[1] == a.p0[3];
+    return b.type == kEventSegment && b.strokeStart == a.strokeStart;
 }
 }  // namespace
+
+void appendStrokeSegment(std::vector<GpuEvent>& events, uint32_t strokeStart, const float a[2], const float b[2],
+                         float eps) {
+    GpuEvent segment;
+    segment.type = kEventSegment;
+    segment.strokeStart = strokeStart;
+    segment.p0[0] = a[0];
+    segment.p0[1] = a[1];
+    segment.p0[2] = b[0];
+    segment.p0[3] = b[1];
+    segment.p1[2] = eps;
+    float box[4] = {std::min(a[0], b[0]), std::min(a[1], b[1]), std::max(a[0], b[0]), std::max(a[1], b[1])};
+    if (events.size() > strokeStart) {   // the stroke already has segments: grow their box
+        const float* earlier = events.back().aabb;
+        box[0] = std::min(box[0], earlier[0]);
+        box[1] = std::min(box[1], earlier[1]);
+        box[2] = std::max(box[2], earlier[2]);
+        box[3] = std::max(box[3], earlier[3]);
+    }
+    std::copy(box, box + 4, segment.aabb);
+    events.push_back(segment);
+}
 
 Scene loadScene(const std::string& path) {
     std::ifstream file(path);
@@ -77,13 +100,12 @@ Scene loadScene(const std::string& path) {
                 const json& points = e.at("points");
                 if (points.size() < 2) throw std::runtime_error("a stroke needs at least 2 points");
                 float eps = e.at("eps").get<float>();
+                uint32_t strokeStart = static_cast<uint32_t>(scene.events.size());
                 for (size_t i = 0; i + 1 < points.size(); ++i) {
-                    GpuEvent segment;
-                    segment.type = kEventSegment;
-                    readFloats(points[i], segment.p0, 2);         // a: where this piece starts
-                    readFloats(points[i + 1], segment.p0 + 2, 2); // b: where it ends
-                    segment.p1[2] = eps;
-                    scene.events.push_back(segment);
+                    float a[2], b[2];
+                    readFloats(points[i], a, 2);       // where this piece starts
+                    readFloats(points[i + 1], b, 2);   // where it ends
+                    appendStrokeSegment(scene.events, strokeStart, a, b, eps);
                 }
                 continue;   // the segments are already added
             } else if (type == "wait") {

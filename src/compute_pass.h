@@ -29,3 +29,7 @@ ComputePass createComputePass(const VkContext& ctx, std::span<const uint32_t> sp
                               const std::vector<PassResource>& resources,
                               uint32_t pushConstantBytes);
 void destroyComputePass(const VkContext& ctx, ComputePass& pass);
+
+// Prints what the driver's compiler reports about the pass's pipeline (registers per thread,
+// instruction counts, ...), if the GPU supports VK_KHR_pipeline_executable_properties.
+void printPipelineStatistics(const VkContext& ctx, const ComputePass& pass, const char* name);

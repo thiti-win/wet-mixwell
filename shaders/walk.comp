@@ -19,13 +19,13 @@ layout(local_size_x = 8, local_size_y = 8) in;   // one workgroup = 8 x 8 pixels
 struct Event {
     uint type;
     uint flags;
-    uint pad0;
+    uint strokeStart;   // SEGMENT: index of its stroke's first segment
     uint pad1;
     vec4 p0;      // DROP: xy = center, z = radius | COMB: xy = origin, zw = direction (length 1)
                   // SEGMENT: xy = start a, zw = end b | WAIT: x = dt
     vec4 p1;      // COMB: x = tine spacing, y = number of tines, z = eps | SEGMENT: z = eps
     vec4 color;   // DROP: rgb = ink color
-    vec4 aabb;
+    vec4 aabb;    // SEGMENT: bounding box of the stroke's points so far (min x, min y, max x, max y)
 };
 const uint EVENT_WAIT = 0u;
 const uint EVENT_DROP = 1u;
@@ -165,26 +165,30 @@ vec2 undoSegment(vec2 p, vec2 a, vec2 b, float eps) {
 // random numbers.)
 vec3 walkBack(vec2 p, ivec2 pixel) {
     for (int i = int(pc.eventCount) - 1; i >= 0; --i) {   // newest event first
-        Event e = events[i];
-        if (e.type == EVENT_DROP) {
-            vec2 center = e.p0.xy;
-            float radius2 = e.p0.z * e.p0.z;
+        // Read only the fields this event type needs: copying the whole 80-byte event on
+        // every step made every scene about 25% slower.
+        uint type = events[i].type;
+        if (type == EVENT_DROP) {
+            vec3 drop = events[i].p0.xyz;                // center, radius
+            vec2 center = drop.xy;
+            float radius2 = drop.z * drop.z;
             vec2 rel = p - center;
             float dist2 = dot(rel, rel);
-            if (dist2 < radius2) return e.color.rgb;   // inside the drop: this paint is its ink
+            if (dist2 < radius2) return events[i].color.rgb;   // inside the drop: this paint is its ink
             // Outside: the drop pushed this paint outward. Undo it (removal map, App. C):
             // move back toward the center so the drop's area disappears.
             p = center + rel * sqrt(1.0 - radius2 / dist2);
-        } else if (e.type == EVENT_COMB) {
+        } else if (type == EVENT_COMB) {
             // n parallel tines, `spacing` apart, all moving along d. Each drags the paint
             // along d by eps * xi(distance to its path / eps); the drags simply add up
             // (Sec. 5.7), all measured at the same point p.
-            vec2 origin = e.p0.xy;
-            vec2 d = e.p0.zw;
+            vec4 p0 = events[i].p0, p1 = events[i].p1;
+            vec2 origin = p0.xy;
+            vec2 d = p0.zw;
             vec2 across = vec2(-d.y, d.x);              // perpendicular to the motion
-            float spacing = e.p1.x;
-            int tines = int(e.p1.y);
-            float eps = e.p1.z;
+            float spacing = p1.x;
+            int tines = int(p1.y);
+            float eps = p1.z;
             float side = dot(p - origin, across);       // signed distance from the comb's middle
             float drift = 0.0;
             for (int k = 0; k < tines; ++k) {
@@ -192,16 +196,25 @@ vec3 walkBack(vec2 p, ivec2 pixel) {
                 drift += eps * xi(abs(side - offset) / eps);
             }
             p += drift * d;
-        } else if (e.type == EVENT_SEGMENT) {
+        } else if (type == EVENT_SEGMENT) {
             // One straight piece of a freehand stroke. A stroke's pieces are stored in
             // drawing order, so walking backward undoes its last piece first.
-            p = undoSegment(p, e.p0.xy, e.p0.zw, e.p1.z);
-        } else if (e.type == EVENT_WAIT) {
+            vec4 seg = events[i].p0;                     // from a (xy) to b (zw)
+            float eps = events[i].p1.z;
+            // aabb holds the box around this piece and all earlier pieces of the stroke. If p
+            // is farther than the cutoff from that box, none of them can move it: skip them all.
+            vec4 box = events[i].aabb;
+            float maxDistance = STROKE_CUTOFF * eps;
+            if (any(lessThan(p, box.xy - maxDistance)) || any(greaterThan(p, box.zw + maxDistance)))
+                i = int(events[i].strokeStart);          // the loop's --i then moves before the stroke
+            else
+                p = undoSegment(p, seg.xy, seg.zw, eps);
+        } else if (type == EVENT_WAIT) {
             // Time dt passed and the ink spread (diffusivity D). Going backward, the paint
             // here came from a random nearby spot: a Gaussian step with spread sqrt(2 D dt)
             // along each axis.
             if (pc.diffusivity > 0.0)
-                p += sqrt(2.0 * pc.diffusivity * e.p0.x) * gaussian2(pixel, pc.sampleIndex, uint(i));
+                p += sqrt(2.0 * pc.diffusivity * events[i].p0.x) * gaussian2(pixel, pc.sampleIndex, uint(i));
         }
     }
     return pc.baseColor.rgb;   // through every event without meeting ink: paper

@@ -130,7 +130,7 @@ def dist_to_segment(p, a, b):
     return np.linalg.norm(p - (a + t[:, None] * ab), axis=1)
 
 
-def rd_segment(p0, eps, a, b, alpha=0.1, cutoff=20.0):
+def rd_segment(p0, eps, a, b, alpha=0.1, cutoff=20.0, count_steps=False):
     """Reverse drift for a tine of radius eps dragged from a to b.
 
     Algorithm 1: run the brush BACKWARD (b -> a) and step the paint particle along,
@@ -140,13 +140,15 @@ def rd_segment(p0, eps, a, b, alpha=0.1, cutoff=20.0):
     segment get no drift (smoothly faded to 0 over the last 25%), and we skip their
     math entirely. This is the 'bounding-box culling' idea. Use cutoff=None to disable.
     Default 20, not the paper's 10: with 10, test T4 shows ink drops gaining 2.8% area.
+    count_steps: also return how many steps each point took (2 kernel evaluations each).
     """
     a = np.asarray(a, float)
     b = np.asarray(b, float)
     out = np.zeros_like(p0)
+    steps = np.zeros(len(p0), int)
     seg_len = np.linalg.norm(a - b)
     if seg_len == 0.0:
-        return out
+        return (out, steps) if count_steps else out
 
     if cutoff is None:
         idx = np.arange(len(p0))
@@ -157,7 +159,7 @@ def rd_segment(p0, eps, a, b, alpha=0.1, cutoff=20.0):
         idx = np.nonzero(dist < dmax)[0]           # early rejection: skip far points
         weight = 1.0 - _smoothstep(0.75 * dmax, dmax, dist[idx])
     if idx.size == 0:
-        return out
+        return (out, steps) if count_steps else out
 
     lhat = (a - b) / seg_len                       # reverse brush direction
     x = np.tile(b, (idx.size, 1))                  # brush tip, per particle
@@ -172,9 +174,10 @@ def rd_segment(p0, eps, a, b, alpha=0.1, cutoff=20.0):
         r[active] += apply_kernel_body(r_mid, dx, eps)
         x[active] += dx
         remaining[active] -= dl
+        steps[idx[active]] += 1
         active = active[remaining[active] > 1e-15]
     out[idx] = weight[:, None] * ((x + r) - p0[idx])
-    return out
+    return (out, steps) if count_steps else out
 
 
 def rd_segment_reference(p0, eps, a, b):
@@ -193,12 +196,78 @@ def rd_segment_reference(p0, eps, a, b):
     return out
 
 
-def rd_polyline(p, eps, points, alpha=0.1, cutoff=20.0):
-    """A freehand stroke = a chain of segments. Undo the LAST segment first."""
+def rd_polyline(p, eps, points, alpha=0.1, cutoff=20.0, count_steps=False):
+    """A freehand stroke = a chain of segments. Undo the LAST segment first.
+    Each segment gets its own Algorithm 1 run, so the cost grows with the number of
+    segments, even far away where one step could cover several tiny segments."""
     q = p.copy()
+    steps = np.zeros(len(p), int)
     for i in range(len(points) - 2, -1, -1):
-        q += rd_segment(q, eps, points[i], points[i + 1], alpha, cutoff)
-    return q - p
+        d, n = rd_segment(q, eps, points[i], points[i + 1], alpha, cutoff, count_steps=True)
+        q += d
+        steps += n
+    return (q - p, steps) if count_steps else q - p
+
+
+def rd_stroke(p0, eps, points, alpha=0.1, cutoff=20.0, count_steps=False):
+    """Reverse drift for a whole stroke (polyline) in one Algorithm 1 run: the tip moves back
+    along the path from its last point to its first, and each step of length
+    alpha * max(eps, |r|) may cross segment corners (the paper's curve version of the idea).
+    Near the tip the steps are tiny and follow every corner; far away a few steps cover the
+    whole stroke. The tip's motion in a step is the straight chord between its old and new
+    positions on the path.
+
+    cutoff: points farther than cutoff*eps from the whole stroke get no drift (faded out over
+    the last 25% of that distance, by the distance to the nearest segment).
+    count_steps: also return how many steps each point took (2 kernel evaluations each)."""
+    P = np.asarray(points, float)
+    seg_len = np.linalg.norm(P[1:] - P[:-1], axis=1)
+    total = seg_len.sum()
+    out = np.zeros_like(p0)
+    steps = np.zeros(len(p0), int)
+    if total == 0.0:
+        return (out, steps) if count_steps else out
+
+    # dist_back[k] = path length from point k to the stroke's last point (dist_back[-1] = 0)
+    dist_back = np.concatenate([np.cumsum(seg_len[::-1])[::-1], [0.0]])
+
+    def tip_at(s):
+        """Tip position after moving back a path length s from the stroke's end."""
+        # segment k (from P[k] to P[k+1]) holds s when dist_back[k+1] <= s <= dist_back[k]
+        k = np.clip(len(seg_len) - np.searchsorted(dist_back[::-1], s, side="right"), 0, len(seg_len) - 1)
+        frac = np.where(seg_len[k] > 0, (s - dist_back[k + 1]) / np.where(seg_len[k] > 0, seg_len[k], 1.0), 0.0)
+        return P[k + 1] + frac[:, None] * (P[k] - P[k + 1])
+
+    if cutoff is None:
+        idx = np.arange(len(p0))
+        weight = np.ones(len(p0))
+    else:
+        dmax = cutoff * eps
+        dist = np.min([dist_to_segment(p0, P[k], P[k + 1]) for k in range(len(seg_len)) if seg_len[k] > 0], axis=0)
+        idx = np.nonzero(dist < dmax)[0]
+        weight = 1.0 - _smoothstep(0.75 * dmax, dmax, dist[idx])
+    if idx.size == 0:
+        return (out, steps) if count_steps else out
+
+    s = np.zeros(idx.size)                          # path length the tip has moved back
+    x = tip_at(s)                                   # tip position, per particle
+    r = p0[idx] - x                                 # particle relative to tip
+    remaining = np.full(idx.size, total)
+    active = np.arange(idx.size)
+    while active.size:
+        rn = np.linalg.norm(r[active], axis=1)
+        dl = np.minimum(remaining[active], alpha * np.maximum(eps, rn))
+        x_new = tip_at(s[active] + dl)
+        dx = x_new - x[active]                      # chord of the tip's move (may span corners)
+        r_mid = r[active] + 0.5 * apply_kernel_body(r[active], dx, eps)
+        r[active] += apply_kernel_body(r_mid, dx, eps)
+        x[active] = x_new
+        s[active] += dl
+        remaining[active] -= dl
+        steps[idx[active]] += 1
+        active = active[remaining[active] > 1e-15]
+    out[idx] = weight[:, None] * ((x + r) - p0[idx])
+    return (out, steps) if count_steps else out
 
 
 # ---------------------------------------------------------------------------
@@ -228,8 +297,10 @@ class Wait:            # time passes; with D > 0 the ink spreads (our extension)
     dt: float
 
 
-def walk_back(p, events, D, rng, base_color, alpha=0.1, cutoff=20.0):
-    """One sample per point: walk the event list backward and return the color found."""
+def walk_back(p, events, D, rng, base_color, alpha=0.1, cutoff=20.0, stroke_method="segments"):
+    """One sample per point: walk the event list backward and return the color found.
+    stroke_method: "segments" = rd_polyline (one run per segment, as the GPU does), or
+    "path" = rd_stroke (whole stroke in one run; tried in Step F, see T5 in run_experiments)."""
     p = p.copy()
     color = np.zeros((len(p), 3))
     alive = np.ones(len(p), bool)          # samples that haven't landed inside a drop yet
@@ -253,7 +324,10 @@ def walk_back(p, events, D, rng, base_color, alpha=0.1, cutoff=20.0):
         elif isinstance(ev, Comb):
             q = q + rd_comb(q, ev.eps, ev.origin, ev.direction, ev.spacing, ev.n_tines)
         elif isinstance(ev, Stroke):
-            q = q + rd_polyline(q, ev.eps, ev.points, alpha, cutoff)
+            if stroke_method == "path":
+                q = q + rd_stroke(q, ev.eps, ev.points, alpha, cutoff)
+            else:
+                q = q + rd_polyline(q, ev.eps, ev.points, alpha, cutoff)
         p[idx] = q
     idx = np.nonzero(alive)[0]
     color[idx] = base_color(p[idx])
@@ -264,7 +338,7 @@ R2_A1, R2_A2 = 0.7548776662466927, 0.5698402909980532   # Roberts R2 sequence (S
 
 
 def render(events, width, height, extent=(0.0, 1.0, 0.0, 1.0), spp=16, D=0.0,
-           base_color=None, seed=0, snapshots=(), alpha=0.1, cutoff=20.0):
+           base_color=None, seed=0, snapshots=(), alpha=0.1, cutoff=20.0, stroke_method="segments"):
     """Progressive rendering: each 'frame' adds one jittered sample per pixel and we keep
     the running average. Returns the final image (H,W,3) and any requested snapshots."""
     if base_color is None:
@@ -280,7 +354,7 @@ def render(events, width, height, extent=(0.0, 1.0, 0.0, 1.0), spp=16, D=0.0,
         px = x0 + (ii.ravel() + ju) / width * (x1 - x0)
         py = y0 + (jj.ravel() + jv) / height * (y1 - y0)
         p = np.stack([px, py], axis=1)
-        acc += walk_back(p, events, D, rng, base_color, alpha, cutoff)
+        acc += walk_back(p, events, D, rng, base_color, alpha, cutoff, stroke_method)
         if s in snapshots:
             shots[s] = (acc / s).reshape(height, width, 3).copy()
     return (acc / spp).reshape(height, width, 3), shots

@@ -60,6 +60,14 @@ VkContext createContext(GLFWwindow* window) {
                          .select(),
                      "select GPU");
 
+    // Optional, for profiling: VK_KHR_pipeline_executable_properties lets the driver report
+    // what its compiler made of our shaders (registers per thread, instruction counts...).
+    VkPhysicalDevicePipelineExecutablePropertiesFeaturesKHR statsFeature{
+        VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PIPELINE_EXECUTABLE_PROPERTIES_FEATURES_KHR};
+    statsFeature.pipelineExecutableInfo = VK_TRUE;
+    ctx.pipelineStats = ctx.gpu.enable_extension_if_present(VK_KHR_PIPELINE_EXECUTABLE_PROPERTIES_EXTENSION_NAME) &&
+                        ctx.gpu.enable_extension_features_if_present(statsFeature);
+
     // 4. Logical device and one queue. We need the same queue to also present
     //    (show images on screen); true on NVIDIA, checked here to be sure.
     ctx.device = unwrap(vkb::DeviceBuilder(ctx.gpu).build(), "create device");

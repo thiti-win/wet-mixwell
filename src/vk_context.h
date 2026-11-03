@@ -30,6 +30,7 @@ struct VkContext {
     VkQueue queue = VK_NULL_HANDLE;          // one queue runs compute, copies and present
     uint32_t queueFamily = 0;                // which family that queue belongs to
     VmaAllocator allocator = VK_NULL_HANDLE; // hands out GPU memory for images and buffers (VMA)
+    bool pipelineStats = false;              // the driver can report compiler statistics (profiling)
 };
 
 VkContext createContext(GLFWwindow* window);

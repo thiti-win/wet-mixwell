@@ -17,7 +17,7 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 sys.path.insert(0, str(Path(__file__).resolve().parent))   # works from any folder
-from mixwell_ref import (xi_series, xi_exact, rd_segment, rd_segment_reference,
+from mixwell_ref import (xi_series, xi_exact, rd_segment, rd_segment_reference, rd_polyline, rd_stroke,
                          Drop, Comb, Stroke, Wait, render)
 
 QUICK = len(sys.argv) > 1 and sys.argv[1] == "quick"
@@ -147,6 +147,67 @@ def test_area():
 
 
 # ---------------------------------------------------------------------------
+# Test 5: stepping along a whole stroke (rd_stroke) vs one run per segment (rd_polyline)
+# ---------------------------------------------------------------------------
+def test_stroke_stepping():
+    rng = np.random.default_rng(5)
+    eps = 0.01
+    # (a) A one-segment stroke must give exactly the old rd_segment result.
+    p = rng.uniform(0, 1, (500, 2))
+    a, b = np.array([0.2, 0.4]), np.array([0.7, 0.6])
+    diff = max(np.abs(rd_stroke(p, eps, [a, b], cutoff=c) - rd_segment(p, eps, a, b, cutoff=c)).max()
+               for c in (None, 20.0))
+    print(f"[T5] one-segment stroke: rd_stroke vs rd_segment, max difference {diff:.1e} (expect 0)")
+
+    # (b) A wavy stroke made of many short segments, like one drawn with the mouse.
+    t = np.linspace(0, 1, 250)
+    pts = np.stack([0.05 + 0.9 * t, 0.5 + 0.2 * np.sin(2 * np.pi * 1.5 * t)], axis=1)
+    n_far, n_near = (30, 10) if QUICK else (80, 20)
+    p = np.concatenate([rng.uniform([0.0, 0.25], [1.0, 0.75], (n_far, 2)),
+                        pts[rng.integers(0, 250, n_near)] + rng.normal(0, 2 * eps, (n_near, 2))])
+    # Exact answer (no cutoff): undo each segment exactly with SciPy DOP853, last one first.
+    exact = p.copy()
+    for k in range(len(pts) - 2, -1, -1):
+        exact += rd_segment_reference(exact, eps, pts[k], pts[k + 1])
+    exact -= p
+    print(f"[T5] wavy stroke, {len(pts) - 1} segments of length {np.mean(np.linalg.norm(np.diff(pts, axis=0), axis=1)):.4f}, "
+          f"eps {eps}, {len(p)} points (no cutoff):")
+    rows = []
+    for al in (0.2, 0.1, 0.05):
+        for name, fn in (("one run per segment", rd_polyline), ("whole stroke", rd_stroke)):
+            d, steps = fn(p, eps, pts, alpha=al, cutoff=None, count_steps=True)
+            err = np.linalg.norm(d - exact, axis=1) / eps
+            rows.append((al, name, err.mean(), err.max(), steps.mean()))
+            print(f"     alpha {al:<4} {name:20s}: error mean {err.mean():.1e} eps, max {err.max():.1e} eps; "
+                  f"{steps.mean():6.1f} steps per point")
+    fig, ax = plt.subplots(figsize=(4.8, 3.4))
+    for name, marker in (("one run per segment", "s--"), ("whole stroke", "o-")):
+        r = [row for row in rows if row[1] == name]
+        ax.loglog([row[4] for row in r], [row[2] for row in r], marker, label=name)
+        for row in r:
+            ax.annotate(f"{row[0]}", (row[4], row[2]), textcoords="offset points", xytext=(4, 4), fontsize=7)
+    ax.set_xlabel("steps per point (2 kernel evaluations each)")
+    ax.set_ylabel("mean error (units of eps)")
+    ax.set_title("Wavy stroke, 249 segments (labels: alpha)")
+    ax.legend(fontsize=8)
+    fig.tight_layout()
+    fig.savefig(OUT / "t5_stroke_stepping.png", dpi=150)
+    plt.close(fig)
+
+    # (c) The same stroke as rendered: with the 20 eps cutoff, over a grid of pixels. Far
+    #     segments are then skipped by both methods, which removes most of the saving.
+    nx, ny = (80, 45) if QUICK else (160, 90)
+    xs, ys = np.meshgrid(np.linspace(0, 1, nx), np.linspace(0, 1, ny))
+    grid = np.stack([xs.ravel(), ys.ravel()], axis=1)
+    _, old = rd_polyline(grid, eps, pts, cutoff=20.0, count_steps=True)
+    _, new = rd_stroke(grid, eps, pts, cutoff=20.0, count_steps=True)
+    moved = new > 0
+    print(f"[T5] with the 20 eps cutoff, {nx}x{ny} pixels ({moved.mean():.0%} within reach of the stroke): "
+          f"{old[moved].mean():.0f} steps per pixel one run per segment, {new[moved].mean():.0f} whole stroke "
+          f"(the GPU keeps one run per segment)")
+
+
+# ---------------------------------------------------------------------------
 # Demo scenes
 # ---------------------------------------------------------------------------
 def stone_drops(rng, n):
@@ -259,6 +320,7 @@ if __name__ == "__main__":
     test_rdsegment()
     test_diffusion_edge()
     test_area()
+    test_stroke_stepping()
     demo_marbling()
     demo_diffusion_and_blur()
     print(f"Figures written to {OUT}")

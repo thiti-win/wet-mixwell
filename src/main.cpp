@@ -14,6 +14,7 @@
 //   --replay K    start with an empty canvas and add the scene's events one by one, one
 //                 every K frames (watch a scene being built; uses the same path as drawing)
 //   --save-scene FILE  at exit, save the scene (events) as a JSON scene file
+//   --pipeline-stats   print the compiler's statistics for the shaders (registers, ...)
 #include "interaction.h"
 #include "renderer.h"
 #include "ui.h"
@@ -49,6 +50,7 @@ int main(int argc, char** argv) {
     long maxFrames = -1;    // -1 = run until the window is closed
     bool vsync = true;
     bool hidden = false;
+    bool pipelineStats = false;
     long replayEvery = 0;   // 0 = no replay
     for (int i = 1; i < argc; ++i) {
         if (std::strcmp(argv[i], "--scene") == 0 && i + 1 < argc) scenePath = argv[++i];
@@ -57,6 +59,7 @@ int main(int argc, char** argv) {
         else if (std::strcmp(argv[i], "--frames") == 0 && i + 1 < argc) maxFrames = std::atol(argv[++i]);
         else if (std::strcmp(argv[i], "--no-vsync") == 0) vsync = false;
         else if (std::strcmp(argv[i], "--hidden") == 0) hidden = true;
+        else if (std::strcmp(argv[i], "--pipeline-stats") == 0) pipelineStats = true;
         else if (std::strcmp(argv[i], "--replay") == 0 && i + 1 < argc) replayEvery = std::atol(argv[++i]);
         else if (std::strcmp(argv[i], "--size") == 0 && i + 2 < argc) {
             renderSize.width = static_cast<uint32_t>(std::atol(argv[++i]));
@@ -99,6 +102,10 @@ int main(int argc, char** argv) {
         Swapchain swapchain = createSwapchain(ctx, width, height, vsync);
         Renderer renderer = createRenderer(ctx, scene, renderSize);
         if (customView) std::copy(std::begin(view), std::end(view), renderer.view);
+        if (pipelineStats) {
+            printPipelineStatistics(ctx, renderer.walk, "walk");
+            printPipelineStatistics(ctx, renderer.resolve, "resolve");
+        }
         float homeView[4];     // the starting view, for Reset view
         std::copy(std::begin(renderer.view), std::end(renderer.view), homeView);
         initUi(ctx, window);   // after our GLFW callbacks, so ImGui forwards events to them

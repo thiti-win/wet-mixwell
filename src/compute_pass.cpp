@@ -1,5 +1,7 @@
 #include "compute_pass.h"
 
+#include <cstdio>
+
 ComputePass createComputePass(const VkContext& ctx, std::span<const uint32_t> spirv,
                               const std::vector<PassResource>& resources,
                               uint32_t pushConstantBytes) {
@@ -39,6 +41,7 @@ ComputePass createComputePass(const VkContext& ctx, std::span<const uint32_t> sp
     pipelineInfo.stage.module = module;
     pipelineInfo.stage.pName = "main";           // the shader's entry function
     pipelineInfo.layout = p.layout;
+    if (ctx.pipelineStats) pipelineInfo.flags = VK_PIPELINE_CREATE_CAPTURE_STATISTICS_BIT_KHR;   // for profiling
     check(vkCreateComputePipelines(dev, VK_NULL_HANDLE, 1, &pipelineInfo, nullptr, &p.pipeline),
           "create compute pipeline");
     vkDestroyShaderModule(dev, module, nullptr);
@@ -81,6 +84,44 @@ ComputePass createComputePass(const VkContext& ctx, std::span<const uint32_t> sp
     }
     vkUpdateDescriptorSets(dev, count, writes.data(), 0, nullptr);
     return p;
+}
+
+void printPipelineStatistics(const VkContext& ctx, const ComputePass& pass, const char* name) {
+    if (!ctx.pipelineStats) {
+        std::printf("%s: this GPU can't report pipeline statistics\n", name);
+        return;
+    }
+    // Extension functions aren't in the Vulkan library itself: ask the driver for them.
+    VkDevice dev = ctx.device.device;
+    auto getExecutables = reinterpret_cast<PFN_vkGetPipelineExecutablePropertiesKHR>(
+        vkGetDeviceProcAddr(dev, "vkGetPipelineExecutablePropertiesKHR"));
+    auto getStatistics = reinterpret_cast<PFN_vkGetPipelineExecutableStatisticsKHR>(
+        vkGetDeviceProcAddr(dev, "vkGetPipelineExecutableStatisticsKHR"));
+
+    // A pipeline may consist of several compiled programs ("executables"); ours has one.
+    VkPipelineInfoKHR pipelineInfo{VK_STRUCTURE_TYPE_PIPELINE_INFO_KHR};
+    pipelineInfo.pipeline = pass.pipeline;
+    uint32_t count = 0;
+    getExecutables(dev, &pipelineInfo, &count, nullptr);
+    std::vector<VkPipelineExecutablePropertiesKHR> executables(count, {VK_STRUCTURE_TYPE_PIPELINE_EXECUTABLE_PROPERTIES_KHR});
+    getExecutables(dev, &pipelineInfo, &count, executables.data());
+
+    for (uint32_t e = 0; e < count; ++e) {
+        VkPipelineExecutableInfoKHR executable{VK_STRUCTURE_TYPE_PIPELINE_EXECUTABLE_INFO_KHR};
+        executable.pipeline = pass.pipeline;
+        executable.executableIndex = e;
+        uint32_t n = 0;
+        getStatistics(dev, &executable, &n, nullptr);
+        std::vector<VkPipelineExecutableStatisticKHR> stats(n, {VK_STRUCTURE_TYPE_PIPELINE_EXECUTABLE_STATISTIC_KHR});
+        getStatistics(dev, &executable, &n, stats.data());
+        std::printf("%s pipeline, %s:\n", name, executables[e].name);
+        for (const VkPipelineExecutableStatisticKHR& s : stats) {
+            if (s.format == VK_PIPELINE_EXECUTABLE_STATISTIC_FORMAT_FLOAT64_KHR) std::printf("  %s: %g\n", s.name, s.value.f64);
+            else if (s.format == VK_PIPELINE_EXECUTABLE_STATISTIC_FORMAT_INT64_KHR) std::printf("  %s: %lld\n", s.name, static_cast<long long>(s.value.i64));
+            else if (s.format == VK_PIPELINE_EXECUTABLE_STATISTIC_FORMAT_UINT64_KHR) std::printf("  %s: %llu\n", s.name, static_cast<unsigned long long>(s.value.u64));
+            else std::printf("  %s: %s\n", s.name, s.value.b32 ? "yes" : "no");
+        }
+    }
 }
 
 void destroyComputePass(const VkContext& ctx, ComputePass& pass) {

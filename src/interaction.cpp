@@ -93,16 +93,12 @@ void handleMouse(GLFWwindow* window, const float view[4], const BrushSettings& b
     } else if (left && mouse.drawing) {
         float dx = p[0] - mouse.last[0], dy = p[1] - mouse.last[1];
         if (dx * dx + dy * dy >= kMinStrokeStep * kMinStrokeStep && events.size() < kMaxEvents) {
-            if (!mouse.strokeHasSegment) undoMarks.push_back(events.size());   // undo removes the whole stroke
-            mouse.strokeHasSegment = true;
-            GpuEvent segment;
-            segment.type = kEventSegment;
-            segment.p0[0] = mouse.last[0];
-            segment.p0[1] = mouse.last[1];
-            segment.p0[2] = p[0];
-            segment.p0[3] = p[1];
-            segment.p1[2] = brush.strokeEps;
-            events.push_back(segment);
+            if (!mouse.strokeHasSegment) {   // the stroke's first segment
+                mouse.strokeStart = static_cast<uint32_t>(events.size());
+                undoMarks.push_back(events.size());   // undo removes the whole stroke
+                mouse.strokeHasSegment = true;
+            }
+            appendStrokeSegment(events, mouse.strokeStart, mouse.last, p, brush.strokeEps);
             mouse.last[0] = p[0];
             mouse.last[1] = p[1];
         }

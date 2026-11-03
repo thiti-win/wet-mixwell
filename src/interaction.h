@@ -33,6 +33,7 @@ GpuEvent makeWait(float dt);
 struct MouseState {
     bool drawing = false;          // left button held: a stroke is being drawn
     bool strokeHasSegment = false; // the current stroke has added at least one segment
+    uint32_t strokeStart = 0;      // event index of the current stroke's first segment
     float last[2] = {};            // canvas position of the stroke's newest point
     bool rightWasDown = false;     // so one right click drops one drop, not one per frame
     bool panning = false;          // middle button held: the view is being dragged

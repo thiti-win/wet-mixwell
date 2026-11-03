@@ -17,10 +17,12 @@ constexpr uint32_t kMaxEvents = 65536;
 //   DROP: p0.xy = center, p0.z = radius, color.rgb = ink color
 //   COMB: p0.xy = origin (middle of the comb), p0.zw = direction of motion (length 1),
 //         p1.x = tine spacing, p1.y = number of tines, p1.z = tine radius eps
-//   SEGMENT: one straight piece of a stroke: p0.xy = start a, p0.zw = end b, p1.z = eps
+//   SEGMENT: one straight piece of a stroke: p0.xy = start a, p0.zw = end b, p1.z = eps,
+//            strokeStart = index of the stroke's first segment, aabb = bounding box of the
+//            stroke's points up to this segment (min x, min y, max x, max y)
 //   WAIT: time passes and the ink spreads: p0.x = dt (the spread also uses the scene's D)
 struct GpuEvent {
-    uint32_t type = 0, flags = 0, pad0 = 0, pad1 = 0;   // pads keep p0 at byte 16
+    uint32_t type = 0, flags = 0, strokeStart = 0, pad1 = 0;   // the pad keeps p0 at byte 16
     float p0[4] = {};
     float p1[4] = {};
     float color[4] = {};
@@ -33,6 +35,12 @@ struct Scene {
     float diffusivity = 0.0f;                            // D: how fast ink spreads during waits
     std::vector<GpuEvent> events;                        // oldest first
 };
+
+// Appends one straight piece (a to b) of a stroke. strokeStart is the index of the stroke's
+// first segment. The new segment's aabb covers the stroke so far, so a sample far from it can
+// skip this segment and all earlier ones of the stroke with one test.
+void appendStrokeSegment(std::vector<GpuEvent>& events, uint32_t strokeStart, const float a[2], const float b[2],
+                         float eps);
 
 // Reads a scene file. Throws std::runtime_error with a readable message on problems.
 Scene loadScene(const std::string& path);

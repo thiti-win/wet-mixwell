@@ -8,8 +8,9 @@ GPU matches the Python reference (ink drops, combs, strokes, smooth edges from a
 jittered samples). Ink diffusion works: it matches the exact answer for a spreading edge,
 and the Python reference (statistically) when mixed with stirring. Interactive marbling
 works: strokes, ink drops, combs, waits, a diffusion slider, undo, saving and loading
-scenes, zoom and pan. A heavy multi-pass scene with diffusion takes 4.65 ms per frame at
-1080p (target 16.6 ms). Next: experiments (baselines, ablations, performance work).
+scenes, zoom and pan. A heavy multi-pass scene with diffusion takes 5.6 ms per frame at
+1080p (target 16.6 ms); strokes drawn with the mouse got 40-46% cheaper (see Timing). Next:
+experiments (baselines, ablations).
 
 ## Build and run
 
@@ -52,7 +53,8 @@ quits after N frames; `--save FILE` saves the averaged image as a NumPy `.npy` f
 (after 1 frame unless `--frames` is given); `--hidden` renders into an invisible window (used
 by the test tools); `--replay K` starts empty and adds the scene's events one by one, every K
 frames; `--save-scene FILE` saves the scene's events at exit; `--no-vsync` starts with vsync
-off. Key **V**
+off; `--pipeline-stats` prints what the driver's compiler made of each shader (registers per
+thread, binary size), if the GPU supports `VK_KHR_pipeline_executable_properties`. Key **V**
 or the panel's checkbox toggles vsync. The on-screen panel shows the GPU time of each pass
 (median of the last 300 frames, from GPU timestamp queries); the same numbers are printed
 at exit.
@@ -100,6 +102,8 @@ figure goes to `build/compare/`.
 | `drops.json` (6 drops) | 960x540 | 1 | 13,164 | 7.6e-5 | PASS |
 | `combs.json` (60 drops, Gel-Git comb) | 960x540 | 5 | 130,080 | 3.8e-5 | PASS |
 | `stroke.json` (6 drops, V-shaped stroke) | 960x540 | 1 | 15,737 | 6.4e-5 | PASS |
+| `drawn.json` (60 drops, one stroke of 249 segments) | 960x540 | 3 | 73,487 | 4.1e-5 | PASS |
+| `scribbles.json` (60 drops, 8 strokes of 99 segments) | 960x540 | 9 | 76,073 | 1.2e-4 | PASS |
 | `marbling.json` (F1 demo: drops, comb, swirl stroke) | 960x540 | 16 | 137,694 | 1.2e-4 | PASS |
 | `heavy.json` without diffusion (140 events) | 480x270 | 18 | 72,178 | 2.5e-4 | PASS |
 | *bug test:* sample sequence off by one, `drops.json` | 960x540 | 420 | 13,164 | 3.2e-2 | FAIL |
@@ -121,26 +125,74 @@ python tools/benchmark.py
 
 GPU time per pass in ms (GPU timestamp queries), 1920x1080, one sample per pixel per frame,
 vsync off, median of the last 300 of 2000 frames, Release build, RTX 5070 Laptop GPU,
-driver 621.01, plugged in, no other programs on the GPU (2026-10-25):
+driver 621.01, plugged in, no other programs on the GPU (2026-11-01):
 
 | Scene | Events | walk | resolve | copy to screen | UI overlay | Sum |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| `drops.json` | 6 | 0.077 | 0.027 | 0.017 | 0.024 | 0.145 |
-| `stones.json` | 60 | 0.438 | 0.037 | 0.014 | 0.015 | 0.504 |
-| `combs.json` | 62 | 0.818 | 0.054 | 0.017 | 0.017 | 0.906 |
-| `stroke.json` | 8 | 0.379 | 0.032 | 0.014 | 0.015 | 0.440 |
-| `marbling.json` | 86 | 1.933 | 0.070 | 0.017 | 0.017 | 2.037 |
-| `diffusion.json` (with diffusion) | 50 | 0.945 | 0.056 | 0.018 | 0.018 | 1.037 |
-| `heavy.json` (with diffusion) | 140 | 4.491 | 0.121 | 0.019 | 0.019 | 4.650 |
+| `drops.json` | 6 | 0.082 | 0.029 | 0.018 | 0.020 | 0.149 |
+| `stones.json` | 60 | 0.405 | 0.037 | 0.014 | 0.015 | 0.471 |
+| `combs.json` | 62 | 0.723 | 0.048 | 0.016 | 0.016 | 0.803 |
+| `stroke.json` | 8 | 0.381 | 0.032 | 0.014 | 0.015 | 0.442 |
+| `drawn.json` | 309 | 2.477 | 0.043 | 0.017 | 0.017 | 2.554 |
+| `scribbles.json` | 852 | 6.985 | 0.108 | 0.017 | 0.020 | 7.130 |
+| `marbling.json` | 86 | 1.957 | 0.070 | 0.017 | 0.017 | 2.061 |
+| `diffusion.json` (with diffusion) | 50 | 0.890 | 0.054 | 0.018 | 0.018 | 0.980 |
+| `heavy.json` (with diffusion) | 140 | 5.397 | 0.159 | 0.018 | 0.020 | 5.594 |
 
 `heavy.json` is a multi-pass scene with diffusion between the passes (60 drops, Gel-Git, a
-fine vertical comb, three wavy strokes, a fine horizontal comb): 4.65 ms per frame, within
+fine vertical comb, three wavy strokes, a fine horizontal comb): 5.6 ms per frame, within
 the 16.6 ms target (and the 8 ms stretch target). It is our own scene, not the paper's
 BirdWing benchmark. The resolve interval includes waiting for the swapchain image, which is
 why it grows a little with heavier scenes although its work is the same.
 
 Times depend on the laptop's power state: on battery, or with another program using the
 GPU, the same scenes take about 2x longer. `tools/benchmark.py` checks both and warns.
+
+### Making strokes cheaper
+
+Strokes were the expensive part of the walk (58% of `heavy.json`), and a stroke's cost grew
+with its number of segments; a stroke drawn with the mouse has hundreds. Three changes were
+tried, each checked against Python and timed against the build before it:
+
+1. **Read only the event fields each event type needs**, instead of copying the whole
+   80-byte event on every step of the walk. Kept.
+2. **Skip a whole stroke** when the sample is farther than the cutoff (20 eps) from the
+   stroke's bounding box: then no segment can move it, so the image is unchanged. Each
+   segment stores the box of its stroke so far, so the skip also works partway through a
+   stroke. Kept.
+3. **One Algorithm 1 run along the whole stroke**, the tip crossing the corners between
+   segments, instead of one run per segment. Without the cutoff this takes 4x fewer steps
+   (reference test T5: 66 vs 260 steps per point for a 249-segment stroke), but with the
+   cutoff a sample only reaches the nearby segments anyway: 62 vs 57 steps per pixel. On the
+   GPU it was slower (43 instead of 40 registers per thread, and a second loop over all
+   segments). Not kept; the Python version stays as `rd_stroke`.
+
+Walk pass in ms, before (changes 1 and 2) and after, two interleaved runs each, same
+conditions as above:
+
+| Scene | Before | After | Change |
+| --- | ---: | ---: | ---: |
+| `drops.json` | 0.077 | 0.077 | -1% |
+| `stones.json` | 0.442 | 0.406 | -8% |
+| `combs.json` | 0.807 | 0.726 | -10% |
+| `stroke.json` | 0.378 | 0.378 | 0% |
+| `drawn.json` (one stroke, 249 segments) | 3.915 | 2.414 | -38% |
+| `scribbles.json` (8 strokes, 99 segments each) | 12.898 | 7.002 | -46% |
+| `marbling.json` | 1.948 | 1.954 | 0% |
+| `diffusion.json` | 0.917 | 0.899 | -2% |
+| `heavy.json` | 4.545 | 5.394 | +19% |
+
+The skip pays off for fine-brush strokes that cover part of the canvas, the usual case when
+drawing with the mouse. It costs time in `heavy.json`, whose wide-brush strokes (eps 0.03,
+so a cutoff of 0.6) reach almost every pixel: the skip rarely happens, and with diffusion
+neighbouring samples skip at different events, so the 32 samples of a GPU warp stop running
+the same code (+19% with diffusion, +7% without). A variant that skips only when all 32
+agree (`subgroupAll`) was faster on `heavy.json` (4.95 ms) but slower on the stroke scenes
+(`drawn.json` 2.69, `scribbles.json` 7.57), so the per-sample skip was kept. The skip code
+also costs 3-7% on scenes without strokes compared with change 1 alone (`stones.json` 0.39
+vs 0.41 ms, `combs.json` 0.67 vs 0.72 ms); `--pipeline-stats` shows 40 registers either way,
+so the cause is likely in how the driver compiles the loop, which we could not inspect
+further.
 
 ## Checking ink diffusion against the exact answer
 
