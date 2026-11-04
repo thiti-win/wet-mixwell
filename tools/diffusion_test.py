@@ -9,7 +9,7 @@ x 0..1, y 0..0.25) at 1, 4, ..., 1024 samples per pixel and checks the proposal'
   - error shrinking like samples^(-1/2): log-log slope -0.5 +- 0.1 (Monte Carlo convergence)
 
 Usage, from the repo folder after building:
-  python tools/diffusion_test.py [--exe build/Debug/wet_mixwell.exe]
+  python tools/diffusion_test.py [--noise independent|shared|sequence] [--exe build/Debug/wet_mixwell.exe]
 """
 import argparse
 import re
@@ -28,9 +28,10 @@ SIGMA = 0.04
 SAMPLES = [1, 4, 16, 64, 256, 1024]
 
 
-def gpu_image(exe, spp, npy_path):
+def gpu_image(exe, spp, npy_path, noise="independent"):
     cmd = [str(exe), "--scene", str(SCENE), "--size", str(WIDTH), str(HEIGHT),
-           "--view", *map(str, VIEW), "--frames", str(spp), "--no-vsync", "--save", str(npy_path), "--hidden"]
+           "--view", *map(str, VIEW), "--frames", str(spp), "--no-vsync", "--save", str(npy_path), "--hidden",
+           "--noise", noise]
     result = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True)
     if result.returncode != 0:
         sys.exit(f"app failed (exit code {result.returncode}):\n{result.stdout}\n{result.stderr}")
@@ -51,6 +52,7 @@ def exact_image():
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--exe", type=Path, default=ROOT / "build" / "Debug" / "wet_mixwell.exe")
+    parser.add_argument("--noise", default="independent", help="independent (default), shared or sequence")
     args = parser.parse_args()
     out_dir = ROOT / "build" / "compare"
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -58,7 +60,7 @@ def main():
     exact = exact_image()
     errors, images = [], {}
     for spp in SAMPLES:
-        image, samples = gpu_image(args.exe.resolve(), spp, out_dir / f"diffusion_edge_{spp}.npy")
+        image, samples = gpu_image(args.exe.resolve(), spp, out_dir / f"diffusion_edge_{spp}.npy", args.noise)
         assert samples == spp, f"asked for {spp} samples, got {samples}"
         images[spp] = image
         errors.append(np.linalg.norm(image - exact) / np.linalg.norm(exact))

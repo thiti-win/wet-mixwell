@@ -3,7 +3,7 @@ Check the GPU (Vulkan) image against the Python reference for the same scene.
 
 Usage, from the repo folder after building:
   python tools/compare.py scenes/marbling.json [--size W H] [--spp N] [--cutoff C|none]
-                         [--exe build/Debug/wet_mixwell.exe]
+                         [--noise independent|shared|sequence] [--exe build/Debug/wet_mixwell.exe]
 
 1. Runs the app (in a hidden window) for `spp` frames with --save. Each frame adds one
    sample per pixel at a jittered position (R2 sequence); the app saves their average as
@@ -42,9 +42,9 @@ MAX_EDGE_FLIP_RATE = 3e-3
 MAX_NOISE_RATIO = 1.1
 
 
-def gpu_image(exe, scene, width, height, spp, npy_path, cutoff="20"):
+def gpu_image(exe, scene, width, height, spp, npy_path, cutoff="20", noise="independent"):
     cmd = [str(exe), "--scene", str(scene), "--size", str(width), str(height),
-           "--frames", str(spp), "--save", str(npy_path), "--hidden", "--cutoff", cutoff]
+           "--frames", str(spp), "--save", str(npy_path), "--hidden", "--cutoff", cutoff, "--noise", noise]
     result = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True)
     print(result.stdout.strip())
     if result.returncode != 0:
@@ -136,6 +136,8 @@ def main():
     parser.add_argument("--size", type=int, nargs=2, metavar=("W", "H"))
     parser.add_argument("--spp", type=int, help="samples per pixel (frames)")
     parser.add_argument("--cutoff", default="20", help="stroke cutoff in eps, or none (default 20)")
+    parser.add_argument("--noise", default="independent",
+                        help="the GPU's random numbers for waits: independent (default), shared or sequence")
     parser.add_argument("--exe", type=Path, default=ROOT / "build" / "Debug" / "wet_mixwell.exe")
     args = parser.parse_args()
     scene = args.scene.resolve()
@@ -145,9 +147,14 @@ def main():
 
     out_dir = ROOT / "build" / "compare"
     out_dir.mkdir(parents=True, exist_ok=True)
-    name = f"{scene.stem}_{width}x{height}" + ("" if args.cutoff == "20" else f"_cutoff_{args.cutoff}")
+    name = f"{scene.stem}_{width}x{height}"
+    if args.cutoff != "20":
+        name += f"_cutoff_{args.cutoff}"
+    if args.noise != "independent":
+        name += f"_noise_{args.noise}"
 
-    gpu, samples = gpu_image(args.exe.resolve(), scene, width, height, spp, out_dir / f"{name}_gpu.npy", args.cutoff)
+    gpu, samples = gpu_image(args.exe.resolve(), scene, width, height, spp, out_dir / f"{name}_gpu.npy", args.cutoff,
+                             args.noise)
     if samples != spp:
         print(f"note: the app accumulated {samples} samples (asked for {spp}); Python uses {samples}")
     ref = reference_image(scene, width, height, samples, seed=1, cutoff=args.cutoff)

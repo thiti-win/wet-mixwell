@@ -16,6 +16,8 @@
 constexpr VkExtent2D kDefaultRenderSize = {1920, 1080};
 constexpr float kDefaultStrokeCutoff = 20.0f;   // strokes move nothing beyond 20 eps from a segment
 constexpr float kNoStrokeCutoff = 1e30f;        // "no cutoff": farther than anything on the canvas
+// Where the waits' random numbers come from (an ablation; must match NOISE_* in walk.comp).
+enum NoiseMode : uint32_t { kNoiseIndependent = 0, kNoiseShared = 1, kNoiseSequence = 2 };
 
 // The CPU may record frame N+1 while the GPU still runs frame N. Each of these
 // "frames in flight" has its own command buffer and sync objects.
@@ -40,6 +42,7 @@ struct Renderer {
     float baseColor[4] = {};   // paper color
     float diffusivity = 0.0f;  // D: how fast ink spreads during waits
     float strokeCutoff = kDefaultStrokeCutoff;   // in units of the stroke's eps
+    uint32_t noiseMode = kNoiseIndependent;      // see NoiseMode
     float view[4] = {};        // canvas area shown in the image: x0, y0 (top-left), x1, y1 (bottom-right)
     ComputePass walk;          // the backward walk, one sample per pixel (shaders/walk.comp)
     ComputePass resolve;       // sum / count -> display image (shaders/resolve.comp)

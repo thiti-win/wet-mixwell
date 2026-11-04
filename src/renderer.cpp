@@ -27,8 +27,9 @@ struct WalkPush {
     uint32_t sampleIndex;
     float diffusivity;
     float strokeCutoff;
+    uint32_t noiseMode;
 };
-static_assert(sizeof(WalkPush) == 56, "must match the push_constant block in walk.comp");
+static_assert(sizeof(WalkPush) == 60, "must match the push_constant block in walk.comp");
 
 // The passes we time, in the order they run (same order as the names given to the timer).
 enum Pass : uint32_t { kPassWalk, kPassResolve, kPassCopyToScreen, kPassUi };
@@ -298,6 +299,7 @@ bool drawFrame(const VkContext& ctx, Swapchain& sc, Renderer& r, ImDrawData* ui)
         push.sampleIndex = sampleIndex;
         push.diffusivity = r.diffusivity;
         push.strokeCutoff = r.strokeCutoff;
+        push.noiseMode = r.noiseMode;
         vkCmdPushConstants(f.cmd, r.walk.layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(push), &push);
         vkCmdDispatch(f.cmd, groupsX, groupsY, 1);
         r.sampleCount = sampleIndex;

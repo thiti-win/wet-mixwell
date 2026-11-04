@@ -44,6 +44,7 @@ layout(push_constant) uniform Push {
     float diffusivity;  // D: how fast ink spreads during waits (0 = no spreading)
     float strokeCutoff; // strokes: no drift beyond this many eps from a segment (default 20;
                         // the paper uses 10; a huge value = no cutoff)
+    uint noiseMode;     // where the waits' random numbers come from: NOISE_* below
 } pc;
 
 // ---- Waits: random numbers for the diffusion step ----
@@ -59,10 +60,40 @@ uvec4 pcg4d(uvec4 v) {
     return v;
 }
 
+// Three ways to pick the two uniform numbers of a wait step (an ablation; the default is
+// INDEPENDENT). All three give the right average; they differ in how the error looks and
+// how fast it shrinks.
+const uint NOISE_INDEPENDENT = 0u;   // fresh numbers for every pixel, sample and wait
+const uint NOISE_SHARED = 1u;        // all pixels use the same numbers in a sample
+const uint NOISE_SEQUENCE = 2u;      // low-discrepancy: each pixel walks an evenly spread sequence
+
+// Steps of the low-discrepancy sequence: the fractional parts of the square roots of the
+// primes 2, 3, 5, ..., 53, in 32-bit fixed point (2^32 = 1). Irrational steps never repeat
+// and fill [0, 1) evenly, and different ones don't move in lockstep, so each of the first 8
+// waits gets its own pair. (Two waits with the same pair would be biased; a test showed it.)
+const uint SEQUENCE_STEPS[16] = uint[](
+    1779033704u, 3144134278u, 1013904243u, 2773480762u, 1359893120u, 2600822924u, 528734636u, 1541459225u,
+    3418070366u, 1654270250u, 2438529370u, 355462361u, 1731405416u, 2394180231u, 3675008525u, 1203062814u);
+
+// 2 x 32 bits of uniform numbers for one wait step of one sample. waitNumber: 0 for the
+// first wait the walk meets (the newest), 1 for the next, ...
+uvec2 waitBits(ivec2 pixel, uint sampleIndex, uint eventIndex, uint waitNumber) {
+    if (pc.noiseMode == NOISE_SHARED) return pcg4d(uvec4(0u, 0u, sampleIndex, eventIndex)).xy;
+    if (pc.noiseMode == NOISE_SEQUENCE && waitNumber < 8u) {   // later waits: independent below
+        // Sample s takes start + s * step, wrapping around at 2^32 (that is: mod 1). The start
+        // is random per pixel, so neighbouring pixels don't repeat the same pattern.
+        // (0xFFFFFFFF in the sample slot: a number no real sample has.)
+        uvec2 start = pcg4d(uvec4(uvec2(pixel), 0xFFFFFFFFu, eventIndex)).xy;
+        uint k = 2u * waitNumber;
+        return start + sampleIndex * uvec2(SEQUENCE_STEPS[k], SEQUENCE_STEPS[k + 1u]);
+    }
+    return pcg4d(uvec4(uvec2(pixel), sampleIndex, eventIndex)).xy;
+}
+
 // Two independent standard normal (Gaussian, mean 0, spread 1) numbers, from two uniform
 // ones with the Box-Muller formula.
-vec2 gaussian2(ivec2 pixel, uint sampleIndex, uint eventIndex) {
-    uvec4 h = pcg4d(uvec4(uvec2(pixel), sampleIndex, eventIndex));
+vec2 gaussian2(ivec2 pixel, uint sampleIndex, uint eventIndex, uint waitNumber) {
+    uvec2 h = waitBits(pixel, sampleIndex, eventIndex, waitNumber);
     float u1 = (float(h.x >> 8) + 1.0) / 16777216.0;   // 24 random bits -> (0, 1]; never 0, so log is safe
     float u2 = float(h.y >> 8) / 16777216.0;           // -> [0, 1)
     float radius = sqrt(-2.0 * log(u1));
@@ -165,6 +196,7 @@ vec2 undoSegment(vec2 p, vec2 a, vec2 b, float eps) {
 // One sample: the color of the paint now at canvas point p. (pixel only seeds the
 // random numbers.)
 vec3 walkBack(vec2 p, ivec2 pixel) {
+    uint waitNumber = 0u;                                  // waits met so far
     for (int i = int(pc.eventCount) - 1; i >= 0; --i) {   // newest event first
         // Read only the fields this event type needs: copying the whole 80-byte event on
         // every step made every scene about 25% slower.
@@ -215,7 +247,8 @@ vec3 walkBack(vec2 p, ivec2 pixel) {
             // here came from a random nearby spot: a Gaussian step with spread sqrt(2 D dt)
             // along each axis.
             if (pc.diffusivity > 0.0)
-                p += sqrt(2.0 * pc.diffusivity * events[i].p0.x) * gaussian2(pixel, pc.sampleIndex, uint(i));
+                p += sqrt(2.0 * pc.diffusivity * events[i].p0.x) * gaussian2(pixel, pc.sampleIndex, uint(i), waitNumber);
+            ++waitNumber;
         }
     }
     return pc.baseColor.rgb;   // through every event without meeting ink: paper

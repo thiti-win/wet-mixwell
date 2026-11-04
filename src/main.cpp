@@ -17,6 +17,8 @@
 //   --pipeline-stats   print the compiler's statistics for the shaders (registers, ...)
 //   --cutoff C    strokes move nothing beyond C eps from a segment (default 20; "none"
 //                 turns the cutoff off). For the cutoff experiments.
+//   --noise M     where the waits' random numbers come from: independent (default), shared
+//                 (the same for all pixels) or sequence (low-discrepancy). For experiments.
 #include "interaction.h"
 #include "renderer.h"
 #include "ui.h"
@@ -55,6 +57,7 @@ int main(int argc, char** argv) {
     bool pipelineStats = false;
     long replayEvery = 0;   // 0 = no replay
     float strokeCutoff = kDefaultStrokeCutoff;
+    uint32_t noiseMode = kNoiseIndependent;
     for (int i = 1; i < argc; ++i) {
         if (std::strcmp(argv[i], "--scene") == 0 && i + 1 < argc) scenePath = argv[++i];
         else if (std::strcmp(argv[i], "--save") == 0 && i + 1 < argc) savePath = argv[++i];
@@ -66,6 +69,15 @@ int main(int argc, char** argv) {
         else if (std::strcmp(argv[i], "--cutoff") == 0 && i + 1 < argc) {
             ++i;
             strokeCutoff = std::strcmp(argv[i], "none") == 0 ? kNoStrokeCutoff : static_cast<float>(std::atof(argv[i]));
+        } else if (std::strcmp(argv[i], "--noise") == 0 && i + 1 < argc) {
+            ++i;
+            if (std::strcmp(argv[i], "shared") == 0) noiseMode = kNoiseShared;
+            else if (std::strcmp(argv[i], "sequence") == 0) noiseMode = kNoiseSequence;
+            else if (std::strcmp(argv[i], "independent") == 0) noiseMode = kNoiseIndependent;
+            else {
+                std::fprintf(stderr, "--noise: expected independent, shared or sequence\n");
+                return 1;
+            }
         }
         else if (std::strcmp(argv[i], "--replay") == 0 && i + 1 < argc) replayEvery = std::atol(argv[++i]);
         else if (std::strcmp(argv[i], "--size") == 0 && i + 2 < argc) {
@@ -110,6 +122,7 @@ int main(int argc, char** argv) {
         Renderer renderer = createRenderer(ctx, scene, renderSize);
         if (customView) std::copy(std::begin(view), std::end(view), renderer.view);
         renderer.strokeCutoff = strokeCutoff;
+        renderer.noiseMode = noiseMode;
         if (pipelineStats) {
             printPipelineStatistics(ctx, renderer.walk, "walk");
             printPipelineStatistics(ctx, renderer.resolve, "resolve");

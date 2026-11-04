@@ -56,7 +56,8 @@ frames; `--save-scene FILE` saves the scene's events at exit; `--no-vsync` start
 off; `--pipeline-stats` prints what the driver's compiler made of each shader (registers per
 thread, binary size), if the GPU supports `VK_KHR_pipeline_executable_properties`;
 `--cutoff C` sets how far strokes reach, in units of their eps (default 20; `none` turns
-the cutoff off). Key **V**
+the cutoff off); `--noise M` picks the random numbers of the ink spreading (`independent`,
+the default, `shared` or `sequence`; see the ablation below). Key **V**
 or the panel's checkbox toggles vsync. The on-screen panel shows the GPU time of each pass
 (median of the last 300 frames, from GPU timestamp queries); the same numbers are printed
 at exit.
@@ -281,6 +282,49 @@ wide strokes reach almost every pixel either way. GPU and Python agree at every 
 numbers (+2.77%, +0.05%, -0.02%). A figure of the drop with each cutoff and the differences
 goes to `build/cutoff_ablation/`: at 10 eps the whole outline sits slightly outside the
 uncut one.
+
+## Ablation: random numbers for the ink spreading
+
+```
+python tools/noise_ablation.py
+```
+
+Each wait moves a sample by a Gaussian step made from two uniform random numbers
+(Box-Muller). `--noise` picks where those come from (`diffusion_test.py` and `compare.py`
+take the same option):
+
+- `independent` (default): a hash of (pixel, sample, event), so fresh numbers everywhere.
+- `shared`: a hash of (sample, event) only, so all pixels take the same step in a sample.
+- `sequence` (low-discrepancy): sample s of a pixel uses start + s x step (mod 1), with a
+  random start per pixel and irrational steps (the fractional parts of sqrt 2, sqrt 3,
+  sqrt 5, ...), a different pair for each of the first 8 waits (later waits use
+  independent numbers).
+
+Relative L2 error of the exact ink edge (`diffusion_test.py`'s setup, one wait):
+
+| Random numbers | 1 | 4 | 16 | 64 | 256 | 1024 samples | Slope |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| independent | 22.45% | 11.29% | 5.66% | 2.66% | 1.38% | 0.65% | -0.51 |
+| shared | 24.66% | 12.12% | 6.61% | 2.56% | 0.87% | 0.52% | -0.58 |
+| sequence | 22.21% | 7.12% | 2.94% | 1.26% | 0.56% | **0.21%** | -0.66 |
+
+- **independent**: the error shrinks like samples^(-1/2), the Monte Carlo rate, and shows
+  as fine grain.
+- **shared**: about the same error per pixel (each pixel's numbers are just as random), but
+  every frame is the whole picture shifted by one step, so at 8 samples each edge shows 8
+  shifted copies instead of grain. The statistical check against Python still passes
+  (ratio 0.99 on `diffusion.json`, 0.96 on `heavy.json`), as it only sees each pixel's error.
+- **sequence**: 3x lower error at 1024 samples (independent numbers would need about 10x
+  more samples for 0.21%) and the least grain. The gain shrinks as waits add random numbers:
+  the noise variance halves on `diffusion.json` (2 waits; check ratio 0.87) but drops only
+  about 15% on `heavy.json` (4 waits; ratio 0.96). Each wait needs its own steps: a
+  deliberately broken version where all waits share one pair is biased and fails the check
+  (ratio 1.26 at 64 samples, 2.02 at 256, growing because the bias does not average out).
+
+Independent numbers stay the default: they converge at the textbook rate the diffusion test
+checks, with nothing to get wrong for any number of waits. With `sequence`, the ink edge would
+also meet the proposal's stretch target (0.21% at 1024 samples, target 0.5%). A figure (error
+curves and `diffusion.json` at 8 samples with each choice) goes to `build/noise_ablation/`.
 
 ## Data and licenses
 
