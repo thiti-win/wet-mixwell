@@ -102,6 +102,7 @@ def check_random(gpu, ref, ref2, samples):
     ratio = diff / noise
     print(f"{samples} samples per pixel | RMSE(GPU, Python) {diff:.4f} | "
           f"RMSE(Python seed 1, Python seed 2) {noise:.4f} (noise level)")
+    print(f"PSNR(GPU, Python) {-20 * np.log10(diff):.1f} dB (colors 0..1)")
     print(f"ratio {ratio:.3f} (about 1 if the GPU is right; PASS if <= {MAX_NOISE_RATIO})")
     err = np.abs(gpu - ref).max(axis=2)
     title = "|GPU - Python| (random noise only, if correct)"

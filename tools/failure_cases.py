@@ -232,6 +232,23 @@ def zoom():
     fig.savefig(OUT / "zoom.png", dpi=110)
     plt.close(fig)
 
+    # Rounding errors add up along the walk, so past the limit it matters how much work a scene has.
+    print("edge shift in pixels, by scene:")
+    print("| Scene | 10,000x | 100,000x | 1,000,000x |")
+    print("| --- | ---: | ---: | ---: |")
+    for name in ("drops", "marbling", "stones", "scribbles", "drawn"):
+        path = ROOT / f"scenes/{name}.json"
+        events, base_color, _ = load_scene(path)
+        center = find_edge(events, base_color)
+        shifts = []
+        for z in (1e4, 1e5, 1e6):
+            half = 0.5 / z
+            view = (center - half, 0.5 - half, center + half, 0.5 + half)
+            gpu = run_app(path, size, spp, view)
+            ref, _ = render(events, size, size, extent=(view[0], view[2], view[1], view[3]), spp=spp, base_color=base_color)
+            shifts.append(abs(edge_position(gpu[size // 2]) - edge_position(ref[size // 2])))
+        print(f"| `{name}.json` | " + " | ".join(str(s) for s in shifts) + " |", flush=True)
+
 
 # ---- Step cap: a suspected failure that turned out not to be one ----
 def cap():

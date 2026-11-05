@@ -9,8 +9,8 @@ jittered samples). Ink diffusion works: it matches the exact answer for a spread
 and the Python reference (statistically) when mixed with stirring. Interactive marbling
 works: strokes, ink drops, combs, waits, a diffusion slider, undo, saving and loading
 scenes, zoom and pan. A heavy multi-pass scene with diffusion takes 5.6 ms per frame at
-1080p (target 16.6 ms); strokes drawn with the mouse got 40-46% cheaper (see Timing). Next:
-experiments (baselines, ablations).
+1080p (target 16.6 ms); strokes drawn with the mouse got 40-46% cheaper (see Timing). The
+experiments are done: a blur and a grid solver as baselines, two ablations, failure cases.
 
 ## Build and run
 
@@ -226,6 +226,12 @@ their difference is the pure noise level, and the GPU must differ from Python by
 than that (ratio <= 1.1). Result: ratio 1.008 at 320x180 with 256 samples, 1.010 at 240x135
 with 64 samples (the default). A spread missing its factor 2 gives 1.27 and fails.
 
+As a single number, the PSNR of GPU vs Python on `diffusion.json` at 256x256 is 29.4 dB at 64
+samples, 35.5 dB at 256 and 41.4 dB at 1024 (target 30 dB, stretch 35 dB). It rises 6 dB for
+every 4x more samples, as pure noise does; a systematic error would make it level off. Python
+uses the same backward math: there is no separate forward particle simulation. The independent
+check of the physics is the exact edge above.
+
 Generated scenes (`combs.json`, ...) come from `python tools/make_scenes.py`, which uses the
 same helpers as the reference figures.
 
@@ -330,6 +336,45 @@ checks, with nothing to get wrong for any number of waits. With `sequence`, the 
 also meet the proposal's stretch target (0.21% at 1024 samples, target 0.5%). A figure (error
 curves and `diffusion.json` at 8 samples with each choice) goes to `build/noise_ablation/`.
 
+## Baseline: a grid solver
+
+```
+python tools/grid_baseline.py [--sizes 256 512 1024 2048]
+```
+
+A classic grid solver, given every advantage: it keeps the picture as a grid of colors and
+applies each event with the same exact maps as the walk, reading the grid by bilinear
+interpolation (semi-Lagrangian advection); a wait is an exact Gaussian blur of the grid. So
+any difference from the walk comes from the grid alone. Compared with the GPU's grid-free
+image at the same number of pixels, over the inner 80% of the canvas:
+
+| Cells per side | `marbling.json` RMSE | `diffusion.json` RMSE | Drop area change | Smeared pixels, grid | Smeared pixels, grid-free |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 256 | 0.0763 | 0.0216 | -0.01% | 1.50% | 0.41% |
+| 512 | 0.0575 | 0.0091 | +0.04% | 0.90% | 0.22% |
+| 1024 | 0.0435 | 0.0077 | +0.06% | 0.51% | 0.11% |
+| 2048 | 0.0326 | 0.0072 | +0.05% | 0.28% | 0.06% |
+
+(Drop area and smeared pixels: `area.json`, one white drop on black after 20 strokes. Smeared
+means neither ink nor background. Grid-free, the drop's area changes +0.05%.)
+
+- **Sharp scenes favor the walk.** The grid's error falls only 25% for every doubling of cells
+  per side, so halving it takes about 5x more cells per side, or 28x the memory. Its smeared
+  band covers about 4x as many pixels as an antialiased edge. Thin filaments break into dots
+  even at 2048 cells, and zooming can't bring them back, while the walk re-evaluates its
+  formulas at any zoom (figure in `build/grid_baseline/`).
+- **With spreading, the grid holds up.** At 2048 cells its error is 0.0072, where the noise of
+  the grid-free image itself (1024 samples) is about 0.006: the spreading hides the smear, and
+  a grid has no grain at all.
+- **Ink area doesn't separate them.** Smearing moves ink without removing it, so the grid
+  keeps the area as well as the walk does.
+- **The costs have different shapes.** A grid does its work once per event, growing 4x for
+  every doubling of cells per side (Python: 5, 20 and 80 s at 256, 512 and 1024), and then only
+  shows the stored image. The walk stores only the events (80 bytes each) but repeats its work
+  every frame, growing with the events (see below), so a long session with thousands of
+  segments is where a grid's fixed cost per frame would pay off. The Python times only compare
+  grid sizes, not the grid with the GPU.
+
 ## Failure cases
 
 ```
@@ -391,6 +436,17 @@ Up to 10,000x the two look the same, and grid-free edges stay sharp. At 100,000x
 turns rough, and at 1,000,000x it breaks into visible blocks about 8 pixels wide: a pixel is
 then smaller than the gap between neighbouring 32-bit floats (3e-8 near x = 0.38). The app
 doesn't limit zoom, so this can be shown live.
+
+The safe depth is about the same for every scene, but past it the error depends on the scene,
+because rounding errors add up along the walk. How far the edge has moved, in pixels:
+
+| Scene | 10,000x | 100,000x | 1,000,000x |
+| --- | ---: | ---: | ---: |
+| `drops.json` (6 drops) | 0 | 1 | 4 |
+| `marbling.json` | 0 | 1 | 4 |
+| `stones.json` | 0 | 3 | 34 |
+| `scribbles.json` | 0 | 5 | 54 |
+| `drawn.json` | 1 | 7 | 70 |
 
 **Not a failure: the step limit.** The shader stops after 2048 steps per segment, so that a
 bad input can't hang the GPU. A long stroke with the finest brush looks as if it could need
