@@ -148,8 +148,12 @@ the 16.6 ms target (and the 8 ms stretch target). It is our own scene, not the p
 BirdWing benchmark. The resolve interval includes waiting for the swapchain image, which is
 why it grows a little with heavier scenes although its work is the same.
 
-Times depend on the laptop's power state: on battery, or with another program using the
-GPU, the same scenes take about 2x longer. `tools/benchmark.py` checks both and warns.
+Times depend on the laptop's state: on battery, or with another program using the GPU, the
+same scenes take about 2x longer. Heavy scenes also slow down when the GPU's memory clock
+sits lower: on one day it ran at 9001 instead of 11001-12001 MHz under load, and
+`scribbles.json` took 11.8 instead of 7.0 ms while the light `stones.json` hardly changed
+(same power limit and core clock; what lowered it is not established). `tools/benchmark.py`
+checks all three and warns.
 
 ### Making strokes cheaper
 
@@ -325,6 +329,75 @@ Independent numbers stay the default: they converge at the textbook rate the dif
 checks, with nothing to get wrong for any number of waits. With `sequence`, the ink edge would
 also meet the proposal's stretch target (0.21% at 1024 samples, target 0.5%). A figure (error
 curves and `diffusion.json` at 8 samples with each choice) goes to `build/noise_ablation/`.
+
+## Failure cases
+
+```
+python tools/failure_cases.py [grain] [cost] [diffusivity] [zoom] [cap]
+```
+
+Where the method breaks, and what that looks like. Figures go to `build/failure_cases/`.
+
+**Too few samples: grain.** `diffusion.json` against 4096 samples: RMSE 0.19 at 1 sample,
+0.096 at 4, 0.048 at 16, 0.024 at 64, 0.012 at 256, 0.005 at 1024. Each 4x more samples
+halves the error. A frame takes about 1 ms here, so 1024 samples take about a second without
+vsync, or 17 s at 60 Hz.
+
+**Many strokes: the cost grows with every segment.** Walk time at 1920x1080, the 60 drops
+plus short mouse-like strokes (as in `scribbles.json`):
+
+| Strokes (99 segments each) | 0 | 4 | 8 | 16 | 32 | 64 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Walk ms | 0.40 | 3.92 | 7.05 | 13.21 | 29.73 | 59.56 |
+
+That is a straight line of 0.94 ms per 100 segments, so about 1,800 segments fit in 16.6 ms.
+A stroke across the whole canvas has up to 250 segments (the app adds a point every 0.004),
+so about 7 of those. A grid-free walk has to undo every event within reach of a pixel: the
+bounding box skip removes far strokes, not near ones. Drops behave differently: 60 drops take
+0.40 ms, 240 take 0.74, 960 take 0.83 and 3840 take 0.85, because a walk ends at the newest
+drop it lands inside, so once drops cover the canvas more of them add almost nothing.
+
+**Large D: the structure washes out.** `diffusion.json` (2 waits); contrast is the standard
+deviation of the colors at 1024 samples, relative to D = 0; noise is measured as in the blur
+comparison, from 64 and 128 samples:
+
+| D | Spread per wait | Contrast left | Noise at 64 samples | Samples for noise 0.01 |
+| ---: | ---: | ---: | ---: | ---: |
+| 0 | 0 | 100% | 0.0042 | 11 |
+| 7.2e-5 (the scene's) | 0.012 | 82% | 0.0239 | 367 |
+| 2.88e-4 | 0.024 | 68% | 0.0297 | 566 |
+| 1e-3 (the slider's maximum) | 0.045 | 49% | 0.0347 | 772 |
+| 4.6e-3 | 0.096 | 26% | 0.0374 | 895 |
+
+The picture dissolves into soft color; the streaks of the last comb last longest, as no wait
+follows them. The noise is not concentrated along the tines' paths: it sits wherever a random
+step can land on a different color, so in bands around ink edges at small D and over the
+whole canvas at large D. The GPU still matches Python here (statistical ratio 0.992 at
+D = 1e-3, 1.001 at 4.6e-3).
+
+**Deep zoom: 32-bit floats run out of digits.** `marbling.json`, zooming into an ink edge
+at 256x256 with 4 samples, GPU (32-bit) vs Python (64-bit):
+
+| Zoom | Pixel size | Differing pixels | Edge shift (pixels) |
+| ---: | ---: | ---: | ---: |
+| 10 | 3.9e-4 | 5 | 0 |
+| 100 | 3.9e-5 | 53 | 0 |
+| 1,000 | 3.9e-6 | 20 | 0 |
+| 10,000 | 3.9e-7 | 88 | 0 |
+| 100,000 | 3.9e-8 | 504 | 1 |
+| 1,000,000 | 3.9e-9 | 2,436 | 4 |
+
+Up to 10,000x the two look the same, and grid-free edges stay sharp. At 100,000x the edge
+turns rough, and at 1,000,000x it breaks into visible blocks about 8 pixels wide: a pixel is
+then smaller than the gap between neighbouring 32-bit floats (3e-8 near x = 0.38). The app
+doesn't limit zoom, so this can be shown live.
+
+**Not a failure: the step limit.** The shader stops after 2048 steps per segment, so that a
+bad input can't hang the GPU. A long stroke with the finest brush looks as if it could need
+more, but only a point exactly on the stroke's line does (4001 steps for length 0.8, eps
+0.002). Just 1e-7 off the line it takes 170 steps and 1e-3 off it takes 79, because a point's
+distance from the tip grows quickly as the tip runs back, and the steps grow with it. The GPU
+matches Python on that stroke.
 
 ## Data and licenses
 
