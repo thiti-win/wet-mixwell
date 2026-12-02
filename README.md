@@ -145,8 +145,10 @@ driver 621.01, plugged in, no other programs on the GPU (2026-11-01):
 `heavy.json` is a multi-pass scene with diffusion between the passes (60 drops, Gel-Git, a
 fine vertical comb, three wavy strokes, a fine horizontal comb): 5.6 ms per frame, within
 the 16.6 ms target (and the 8 ms stretch target). It is our own scene, not the paper's
-BirdWing benchmark. The resolve interval includes waiting for the swapchain image, which is
-why it grows a little with heavier scenes although its work is the same.
+BirdWing benchmark. The resolve's own work is about 0.03 ms, as in the lightest scene:
+replaying a captured `marbling.json` frame in RenderDoc times the resolve dispatch alone at
+0.028 ms. The resolve interval grows with the walk's cost although its work is the same;
+what adds the extra is not established.
 
 Times depend on the laptop's state: on battery, or with another program using the GPU, the
 same scenes take about 2x longer. Heavy scenes also slow down when the GPU's memory clock
