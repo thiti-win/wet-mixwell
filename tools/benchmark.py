@@ -6,8 +6,8 @@ Usage, from the repo folder after `cmake --workflow --preset release`:
   python tools/benchmark.py [--frames 2000] [--exe build/Release/wet_mixwell.exe]
 
 Measure plugged in, with no other program using the GPU: on battery or next to another GPU
-program the same scenes take about 2x longer. A lowered GPU memory clock also slows heavy
-scenes. The tool checks all three and writes the conditions next to the table
+program the same scenes take about 2x longer. On one slow day the GPU memory clock also read
+lower (see the README). The tool checks all three and writes the conditions next to the table
 (build/benchmark.md).
 """
 import argparse
@@ -22,23 +22,29 @@ ROOT = Path(__file__).resolve().parent.parent
 SCENES = ["drops", "stones", "combs", "stroke", "drawn", "scribbles", "marbling", "diffusion", "heavy"]
 PASSES = ["walk", "resolve", "copy to screen", "UI overlay"]
 # Below this share of its maximum, the memory clock makes timings incomparable. Seen so far:
-# 0.75 on a slow day (heavy scenes 70% slower), 0.92 to 1.0 on normal days.
+# 0.75 on a slow day (heavy scenes 70% slower), 0.92 to 1.0 on normal days. Even on a normal
+# day single readings dip to 0.75 for a moment (2026-12-07), so the check uses the median.
 MIN_MEMORY_CLOCK_SHARE = 0.85
 
 
-def memory_clock_under_load():
-    """The GPU memory clock during a heavy scene and its maximum, in MHz. It can sit lower
-    on some days although the laptop is plugged in, which slows heavy scenes a lot while
-    light ones don't notice, so it has to be read under load."""
+def memory_clock_under_load(readings=10):
+    """The GPU memory clock during a heavy scene (median of several readings, half a second
+    apart) and its maximum, in MHz. It can sit lower on some days although the laptop is
+    plugged in, which slows heavy scenes a lot while light ones don't notice, so it has to be
+    read under load."""
     cmd = [str(ROOT / "build" / "Release" / "wet_mixwell.exe"), "--scene", "scenes/scribbles.json",
            "--frames", "100000", "--no-vsync", "--hidden"]
     app = subprocess.Popen(cmd, cwd=ROOT, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     time.sleep(3.0)                                            # past startup, into the frames
     query = ["nvidia-smi", "--query-gpu=clocks.mem,clocks.max.memory", "--format=csv,noheader,nounits"]
-    memory, max_memory = map(float, subprocess.run(query, capture_output=True, text=True).stdout.split(","))
+    memory = []
+    for _ in range(readings):
+        now, max_memory = map(float, subprocess.run(query, capture_output=True, text=True).stdout.split(","))
+        memory.append(now)
+        time.sleep(0.5)
     app.terminate()
     app.wait()
-    return memory, max_memory
+    return sorted(memory)[len(memory) // 2], max_memory
 
 
 def conditions():
@@ -58,8 +64,8 @@ def conditions():
         warnings.append(f"other programs are using the GPU: {others}")
     memory, max_memory = memory_clock_under_load()
     if memory < MIN_MEMORY_CLOCK_SHARE * max_memory:
-        warnings.append(f"GPU memory clock under load is {memory:.0f} of {max_memory:.0f} MHz: heavy scenes will be "
-                        "slower (one such day: scribbles.json 11.8 instead of 7.0 ms)")
+        warnings.append(f"GPU memory clock under load is {memory:.0f} of {max_memory:.0f} MHz (median): heavy scenes "
+                        "may be slower (one such day: scribbles.json 11.8 instead of 7.0 ms)")
     text = (f"{gpu} | power: {power}, memory clock under load {memory:.0f} of {max_memory:.0f} MHz | "
             f"other GPU programs: {others or 'none'} | {date.today()}")
     return text, warnings

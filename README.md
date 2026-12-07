@@ -2,15 +2,16 @@
 
 Grid-free ink diffusion for real-time Vulkan marbling. Course term project (2110479 Computer
 Graphics), built on *Mixwell* (James and James, ACM TOG 45(4), SIGGRAPH 2026, CC BY 4.0).
+Project page: https://thiti-win.github.io/wet-mixwell/
 
-Status: Vulkan skeleton done (GPU timings per pass in an on-screen panel). Marbling on the
-GPU matches the Python reference (ink drops, combs, strokes, smooth edges from averaging
-jittered samples). Ink diffusion works: it matches the exact answer for a spreading edge,
-and the Python reference (statistically) when mixed with stirring. Interactive marbling
-works: strokes, ink drops, combs, waits, a diffusion slider, undo, saving and loading
-scenes, zoom and pan. A heavy multi-pass scene with diffusion takes 5.6 ms per frame at
-1080p (target 16.6 ms); strokes drawn with the mouse got 40-46% cheaper (see Timing). The
-experiments are done: a blur and a grid solver as baselines, two ablations, failure cases.
+Each pixel walks backward through the marbling events (ink drops, combs, strokes) in a Vulkan
+compute shader to find its ink, so edges stay sharp at any zoom. Our addition is ink
+diffusion: one random Gaussian step per wait, averaged over frames. The GPU matches a Python
+reference on every test scene, and the diffusion matches the exact answer for a spreading
+edge (0.65% error at 1024 samples). A heavy scene with diffusion takes 5.6 ms per frame at
+1080p on an RTX 5070 Laptop GPU (target 16.6 ms). The app is interactive (strokes, drops,
+combs, waits, undo, save/load, zoom and pan), and the experiments below cover a blur and a
+grid solver as baselines, two ablations and the failure cases.
 
 ## Build and run
 
@@ -71,7 +72,7 @@ Timing runs: Release build, vsync off, for example
 | --- | --- |
 | GPU | NVIDIA GeForce RTX 5070 Laptop GPU (8 GB) |
 | Driver | 621.01 (Vulkan 1.4.357); earlier results also on 581.83 |
-| OS | Windows 11 Home (build 26200) |
+| OS | Windows 11 Home (build 26300; earlier results on 26200) |
 | Vulkan SDK | 1.4.363 |
 | Compiler | MSVC 19.44 (Visual Studio 2022 Build Tools) |
 
@@ -142,6 +143,8 @@ driver 621.01, plugged in, no other programs on the GPU (2026-11-01):
 | `diffusion.json` (with diffusion) | 50 | 0.890 | 0.054 | 0.018 | 0.018 | 0.980 |
 | `heavy.json` (with diffusion) | 140 | 5.397 | 0.159 | 0.018 | 0.020 | 5.594 |
 
+Rechecked on a fresh clone on 2026-12-07: every scene within 6%, `heavy.json` 5.6 ms.
+
 `heavy.json` is a multi-pass scene with diffusion between the passes (60 drops, Gel-Git, a
 fine vertical comb, three wavy strokes, a fine horizontal comb): 5.6 ms per frame, within
 the 16.6 ms target (and the 8 ms stretch target). It is our own scene, not the paper's
@@ -151,11 +154,12 @@ replaying a captured `marbling.json` frame in RenderDoc times the resolve dispat
 what adds the extra is not established.
 
 Times depend on the laptop's state: on battery, or with another program using the GPU, the
-same scenes take about 2x longer. Heavy scenes also slow down when the GPU's memory clock
-sits lower: on one day it ran at 9001 instead of 11001-12001 MHz under load, and
-`scribbles.json` took 11.8 instead of 7.0 ms while the light `stones.json` hardly changed
-(same power limit and core clock; what lowered it is not established). `tools/benchmark.py`
-checks all three and warns.
+same scenes take about 2x longer. On one day heavy scenes were also slower: `scribbles.json`
+took 11.8 instead of 7.0 ms while the light `stones.json` hardly changed, with the same power
+limit and core clock, and the memory clock read 9001 instead of 11001-12001 MHz. The memory
+clock also dips to 9001 MHz for moments in normal runs, so the cause is not established.
+`tools/benchmark.py` checks all three (the memory clock as the median of 10 readings) and
+warns.
 
 ### Making strokes cheaper
 
