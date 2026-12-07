@@ -1,0 +1,300 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Wet Mixwell</title>
+<meta name="description" content="Grid-free ink diffusion for real-time digital marbling, in Vulkan compute shaders.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;600;700&family=JetBrains+Mono:wght@400;500&display=swap">
+<style>
+/* One reading column with wider figure rows. Colors are the marbling inks of the renders. */
+:root {
+  --paper: #f6f7f9; --card: #ffffff; --ink: #17202d; --muted: #586274; --line: #dde2ea; --code: #edf0f5;
+  --blue: #1f5fa8; --red: #8e2443; --teal: #16876a; --gold: #c98612; --figbg: #ffffff;
+  --display: "Space Grotesk", "Segoe UI", system-ui, sans-serif;
+  --body: "Inter", "Segoe UI", system-ui, sans-serif;
+  --mono: "JetBrains Mono", Consolas, "Courier New", monospace;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --paper: #10141b; --card: #171c25; --ink: #e5e9f0; --muted: #9ba5b5; --line: #2a313d; --code: #1d232e;
+    --blue: #79aef0; --red: #e07493; --teal: #4fc7a3; --gold: #f0b85a;
+    color-scheme: dark;
+  }
+}
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; }
+body { margin: 0; background: var(--paper); color: var(--ink); font-family: var(--body); font-size: 16px; line-height: 1.6;
+       padding: 40px max(16px, env(safe-area-inset-right, 0px)) 80px max(16px, env(safe-area-inset-left, 0px)); }
+main { max-width: 980px; margin: 0 auto; display: grid; gap: 64px; }
+section { display: grid; gap: 18px; min-width: 0; }
+.prose { max-width: 70ch; display: grid; gap: 14px; }
+h1, h2, h3 { font-family: var(--display); line-height: 1.15; text-wrap: balance; margin: 0; }
+h1 { font-size: clamp(2.6rem, 7vw, 4rem); letter-spacing: -0.02em; }
+h2 { font-size: 1.8rem; letter-spacing: -0.01em; }
+h3 { font-size: 1.15rem; }
+p { margin: 0; }
+a { color: var(--blue); }
+img { max-width: 100%; }
+code { font-family: var(--mono); font-size: 0.88em; background: var(--code); padding: 1px 5px; border-radius: 4px; }
+pre { background: var(--code); padding: 14px 16px; border-radius: 8px; overflow-x: auto; margin: 0;
+      font-family: var(--mono); font-size: 0.88rem; line-height: 1.5; }
+pre code { background: none; padding: 0; }
+ul { margin: 0; padding-left: 1.3em; display: grid; gap: 6px; }
+.label { font-family: var(--mono); font-size: 0.78rem; letter-spacing: 0.07em; text-transform: uppercase; color: var(--red); }
+.eyebrow { font-family: var(--mono); font-size: 0.8rem; letter-spacing: 0.06em; color: var(--muted); }
+.lead { font-size: 1.18rem; max-width: 60ch; }
+.muted { color: var(--muted); }
+
+/* hero */
+.hero { grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); align-items: center; gap: 32px; }
+.hero-text { display: grid; gap: 18px; min-width: 0; }
+@media (max-width: 760px) { .hero { grid-template-columns: 1fr; } }
+.fig.clip { padding: 0; overflow: hidden; }
+.fig.clip video { display: block; width: 100%; height: auto; aspect-ratio: 960 / 788; }
+.links { display: flex; flex-wrap: wrap; gap: 10px; }
+.links a { text-decoration: none; font-weight: 500; border: 1px solid var(--line); background: var(--card); color: var(--ink);
+           padding: 7px 14px; border-radius: 6px; }
+.links a.primary { background: var(--ink); color: var(--paper); border-color: var(--ink); }
+.links a:hover, .links a:focus-visible { border-color: var(--blue); outline: none; }
+
+/* figures */
+figure { margin: 0; display: grid; gap: 8px; min-width: 0; }
+.fig { background: var(--figbg); border: 1px solid var(--line); border-radius: 8px; padding: 10px; }
+.fig img { display: block; width: 100%; height: auto; }
+figcaption { font-size: 0.9rem; color: var(--muted); max-width: 75ch; }
+.row { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 24px; align-items: start; }
+.narrow { max-width: 560px; }
+
+/* idea cards */
+.ideas { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 16px; }
+.idea { border-top: 3px solid var(--c, var(--blue)); padding-top: 10px; display: grid; gap: 6px; min-width: 0; align-content: start; }
+.idea b { font-family: var(--display); font-size: 1.05rem; }
+
+/* tables */
+.table-wrap { overflow-x: auto; border: 1px solid var(--line); border-radius: 8px; background: var(--card); }
+table { border-collapse: collapse; width: 100%; font-size: 0.93rem; }
+th, td { text-align: left; padding: 8px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-family: var(--display); font-weight: 600; background: var(--code); white-space: nowrap; }
+tr:last-child td { border-bottom: none; }
+td.n, th.n { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+td.hi { font-weight: 600; }
+.note { font-size: 0.88rem; color: var(--muted); max-width: 75ch; }
+
+/* frame steps */
+.flow { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; }
+.step { background: var(--card); border: 1px solid var(--line); border-top: 3px solid var(--blue); border-radius: 8px; padding: 12px; display: grid; gap: 4px; align-content: start; }
+.step .k { font-family: var(--mono); font-size: 0.75rem; color: var(--red); }
+.step b { font-family: var(--display); }
+.step p { font-size: 0.9rem; color: var(--muted); }
+
+/* limitations */
+.limits { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 14px; }
+.limit { border-left: 3px solid var(--gold); padding: 2px 0 2px 14px; display: grid; gap: 4px; align-content: start; }
+.limit b { font-family: var(--display); }
+
+footer { max-width: 980px; margin: 0 auto; border-top: 1px solid var(--line); padding-top: 20px; font-size: 0.9rem; color: var(--muted); display: grid; gap: 8px; }
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+</style>
+</head>
+<body>
+<main>
+
+<section class="hero">
+  <div class="hero-text">
+    <div class="eyebrow">2110479 Computer Graphics · term project · Thitiwut Ariyaprayoon</div>
+    <h1>Wet Mixwell</h1>
+    <p class="lead">Digital paper marbling on the GPU. Drop ink, pull combs and draw strokes: the picture stays sharp at any zoom, and the ink can soak and spread like real ink on water.</p>
+    <div class="links">
+      <a class="primary" href="https://github.com/thiti-win/wet-mixwell">Code on GitHub</a>
+      <a href="https://doi.org/10.1145/3811312">The Mixwell paper</a>
+      <a href="#build">Build and run</a>
+    </div>
+  </div>
+  <figure>
+    <div class="fig clip"><video src="media/hero.mp4" poster="media/hero.jpg" autoplay muted loop playsinline aria-label="Screen recording: ink drops appear one by one, then a comb and a swirling stroke push them into a marbled pattern."></video></div>
+    <figcaption>Recorded live: a scene built one event at a time (<code>--replay</code>): drops, a comb, a swirl.</figcaption>
+  </figure>
+</section>
+
+<section id="idea">
+  <div class="label">The idea</div>
+  <h2>Run the moves backward, with a little randomness</h2>
+  <figure>
+    <div class="fig"><img src="media/teaser.png" alt="Four marbling pictures: drops pushed into feather shapes by a comb and a swirl, a busy multi-pass pattern, the same pattern softened by spreading ink, and a sharp close-up of thin filaments."></div>
+    <figcaption>Rendered by this project at 768×768. (a) Drops, a comb and a swirling stroke. (b) A multi-pass pattern. (c) The same moves with ink spreading during four waits. (d) Part of (a) at 100× zoom: still sharp.</figcaption>
+  </figure>
+  <div class="ideas">
+    <div class="idea" style="--c: var(--gold)"><b>Marbling</b><span>Paint floats on water. Combs, sticks and drops of ink push it into patterns, and paper laid on top prints it.</span></div>
+    <div class="idea" style="--c: var(--blue)"><b>Mixwell's trick</b><span>Store only the list of moves, never a picture. To color a pixel, ask where its paint was before each move, newest first, and read the color at the start. No grid, so nothing blurs.</span></div>
+    <div class="idea" style="--c: var(--red)"><b>Our addition: spreading</b><span>During a wait, ink spreads. Going backward, that means one random step of size √(2·D·time). One walk is noisy; the average of many walks is exact.</span></div>
+    <div class="idea" style="--c: var(--teal)"><b>Checked</b><span>Every GPU picture is compared with a Python version of the same math, and the spreading with an exact solution.</span></div>
+  </div>
+  <div class="prose">
+    <p>This project reimplements the core of <a href="https://doi.org/10.1145/3811312">Mixwell</a> (James and James, SIGGRAPH 2026 Best Paper) in Vulkan 1.3 compute shaders: ink drops, combs and freehand strokes. Mixwell's ink never spreads. We add <b>ink diffusion</b> while keeping the method grid-free: each sample takes a Gaussian random step during every wait, and the app averages one new sample per pixel every frame. The average converges to the solution of the advection–diffusion equation.</p>
+  </div>
+</section>
+
+<section id="blur">
+  <div class="label">Headline result</div>
+  <h2>Spreading ink is not a blur</h2>
+  <div class="row">
+    <figure>
+      <div class="fig"><img src="media/blur.png" alt="Four panels: spreading between combs with streaks, spreading at the end, a Gaussian blur, and a difference image with bright streaks."></div>
+      <figcaption>512×512, 1024 samples per pixel. (a) Spreading during waits between two comb passes. (b) The same total spreading after the last comb. (c) No spreading, then a Gaussian blur. (d) |(a) − (c)|.</figcaption>
+    </figure>
+    <div class="prose">
+      <p>If ink spreads only at the very end, the result is exactly a Gaussian blur: (b) matches (c) within its noise (1.0× the noise level).</p>
+      <p>But if a comb comes <i>after</i> the spreading, it stretches the soft edges into thin streaks again. No blur can make those: (a) differs from (c) by 7.6× its noise. That is why the spreading has to happen inside the walk, between the moves.</p>
+      <p class="muted">Noise is measured from the GPU runs themselves: the first half of an n-sample run equals an n/2-sample run, so 2·I(n) − I(n/2) is an independent copy.</p>
+    </div>
+  </div>
+</section>
+
+<section id="frame">
+  <div class="label">On the GPU</div>
+  <h2>One frame</h2>
+  <div class="flow">
+    <div class="step"><span class="k">compute</span><b>Walk</b><p>One thread per pixel walks back through the events and adds one new sample to a 32-bit float sum.</p></div>
+    <div class="step"><span class="k">compute</span><b>Resolve</b><p>Sum ÷ number of samples gives the average picture.</p></div>
+    <div class="step"><span class="k">transfer</span><b>Copy to screen</b><p>A blit scales the fixed 1920×1080 image to the window.</p></div>
+    <div class="step"><span class="k">render</span><b>UI</b><p>A Dear ImGui panel with brushes, sliders and the timings.</p></div>
+  </div>
+  <div class="row">
+    <figure>
+      <div class="fig"><img src="media/pipeline.png" alt="Diagram: walk, resolve, copy to screen and UI passes with timestamps t0 to t4 between them, and the buffers and images each one reads and writes."></div>
+      <figcaption>Red ticks: GPU timestamps. Pass i takes t(i+1) − t(i).</figcaption>
+    </figure>
+    <div class="prose">
+      <ul>
+        <li><b>Events</b> (drops, combs, stroke segments, waits) are 80-byte structs in a storage buffer, uploaded only when the scene changes. Appending needs no wait: each frame reads only its own event count.</li>
+        <li><b>Synchronization2 barriers</b> order the passes, two frames are in flight, and Debug builds run the validation layer with synchronization validation: <b>0 messages</b>.</li>
+        <li><b>GPU timestamp queries</b> time each pass; a RenderDoc capture confirmed every dispatch, push constant and barrier.</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<section id="results">
+  <div class="label">Results</div>
+  <h2>Targets and timings</h2>
+  <div class="table-wrap"><table>
+    <thead><tr><th>Measure</th><th>Target (minimum / stretch)</th><th>Result</th></tr></thead>
+    <tbody>
+      <tr><td>Frame time, 1080p, 1 sample per pixel, with spreading</td><td>16.6 / 8 ms</td><td class="hi">5.6 ms</td></tr>
+      <tr><td>Stroke algorithm vs SciPy integrator (× brush radius)</td><td>10⁻³ / 10⁻⁴</td><td class="hi">1.5×10⁻⁴</td></tr>
+      <tr><td>Spreading ink edge vs exact solution, 1024 samples</td><td>2% / 0.5%</td><td class="hi">0.65% (0.21% with a low-discrepancy sequence)</td></tr>
+      <tr><td>Spreading + combs, GPU vs Python reference (PSNR)</td><td>30 / 35 dB</td><td class="hi">35.5 dB at 256 samples</td></tr>
+      <tr><td>Ink drop area change after 20 strokes</td><td>0.5% / 0.1%</td><td class="hi">+0.05%</td></tr>
+    </tbody>
+  </table></div>
+
+  <h3>GPU time per pass (ms)</h3>
+  <div class="table-wrap"><table>
+    <thead><tr><th>Scene</th><th class="n">Events</th><th class="n">Walk</th><th class="n">Resolve</th><th class="n">Copy</th><th class="n">UI</th><th class="n">Total</th></tr></thead>
+    <tbody>
+      <tr><td>drops (6 drops)</td><td class="n">6</td><td class="n">0.082</td><td class="n">0.029</td><td class="n">0.018</td><td class="n">0.020</td><td class="n">0.149</td></tr>
+      <tr><td>stones (60 drops)</td><td class="n">60</td><td class="n">0.405</td><td class="n">0.037</td><td class="n">0.014</td><td class="n">0.015</td><td class="n">0.471</td></tr>
+      <tr><td>combs (Gel-Git)</td><td class="n">62</td><td class="n">0.723</td><td class="n">0.048</td><td class="n">0.016</td><td class="n">0.016</td><td class="n">0.803</td></tr>
+      <tr><td>stroke</td><td class="n">8</td><td class="n">0.381</td><td class="n">0.032</td><td class="n">0.014</td><td class="n">0.015</td><td class="n">0.442</td></tr>
+      <tr><td>drawn (one mouse stroke)</td><td class="n">309</td><td class="n">2.477</td><td class="n">0.043</td><td class="n">0.017</td><td class="n">0.017</td><td class="n">2.554</td></tr>
+      <tr><td>scribbles (8 mouse strokes)</td><td class="n">852</td><td class="n">6.985</td><td class="n">0.108</td><td class="n">0.017</td><td class="n">0.020</td><td class="n">7.130</td></tr>
+      <tr><td>marbling (picture a)</td><td class="n">86</td><td class="n">1.957</td><td class="n">0.070</td><td class="n">0.017</td><td class="n">0.017</td><td class="n">2.061</td></tr>
+      <tr><td>diffusion, with spreading</td><td class="n">50</td><td class="n">0.890</td><td class="n">0.054</td><td class="n">0.018</td><td class="n">0.018</td><td class="n">0.980</td></tr>
+      <tr><td>heavy, with spreading (picture c)</td><td class="n">140</td><td class="n">5.397</td><td class="n">0.159</td><td class="n">0.018</td><td class="n">0.020</td><td class="n">5.594</td></tr>
+    </tbody>
+  </table></div>
+  <p class="note">RTX 5070 Laptop GPU, driver 621.01, Windows 11, Release build, 1920×1080, vsync off, median of the last 300 of 2000 frames, plugged in, no other programs on the GPU. The walk does almost all the work.</p>
+
+  <h3>Making strokes cheaper</h3>
+  <div class="row">
+    <div class="prose">
+      <p>A profile showed strokes took 58% of the walk, and a mouse-drawn stroke has hundreds of segments. Three changes were tried, each checked against Python:</p>
+      <ul>
+        <li><b>Read only the event fields each event needs</b> instead of copying the whole 80-byte event every step. Kept.</li>
+        <li><b>Skip a whole stroke</b> when the sample is out of its reach (each segment stores its stroke's bounding box). Kept; the image is unchanged.</li>
+        <li><b>Step along the whole stroke at once.</b> Slower on the GPU: 43 instead of 40 registers per thread, so fewer warps fit. Rejected.</li>
+      </ul>
+      <p class="muted">The wide-brush heavy scene got 19% slower: almost no pixel can skip its strokes, and with spreading, threads in a warp stop running the same code.</p>
+    </div>
+    <div class="table-wrap"><table>
+      <thead><tr><th>Walk (ms)</th><th class="n">Before</th><th class="n">After</th><th class="n">Change</th></tr></thead>
+      <tbody>
+        <tr><td>stones</td><td class="n">0.442</td><td class="n">0.406</td><td class="n">−8%</td></tr>
+        <tr><td>combs</td><td class="n">0.807</td><td class="n">0.726</td><td class="n">−10%</td></tr>
+        <tr><td>drawn</td><td class="n">3.915</td><td class="n">2.414</td><td class="n hi">−38%</td></tr>
+        <tr><td>scribbles</td><td class="n">12.898</td><td class="n">7.002</td><td class="n hi">−46%</td></tr>
+        <tr><td>marbling</td><td class="n">1.948</td><td class="n">1.954</td><td class="n">0%</td></tr>
+        <tr><td>heavy</td><td class="n">4.545</td><td class="n">5.394</td><td class="n">+19%</td></tr>
+      </tbody>
+    </table></div>
+  </div>
+</section>
+
+<section id="evaluation">
+  <div class="label">Evaluation</div>
+  <h2>Baseline and ablations</h2>
+  <div class="row">
+    <figure>
+      <div class="fig"><img src="media/grid.png" alt="Three close-ups of the same area: a 512 grid and a 2048 grid with dotted thin filaments, and the sharp grid-free result."></div>
+      <figcaption><b>Grid solver baseline</b>, 8× zoom. Given the same exact maps, a grid still smears: its error falls only 25% per doubling of cells, and thin filaments break into dots even at 2048². With spreading, the grid holds up.</figcaption>
+    </figure>
+    <figure>
+      <div class="fig"><img src="media/noise.png" alt="Error against samples per pixel for three kinds of random numbers, and three small grainy pictures."></div>
+      <figcaption><b>Ablation: random numbers.</b> Independent numbers converge at the Monte Carlo rate (slope −0.51); a randomized low-discrepancy sequence reaches 3× lower error at 1024 samples; numbers shared by all pixels give ghost copies instead of grain.</figcaption>
+    </figure>
+  </div>
+  <div class="prose">
+    <p><b>Ablation: how far strokes reach.</b> The paper fades a stroke's flow out at 10 brush radii. That breaks area preservation: a drop grows 2.8% after 20 strokes. At 20 radii (ours) it changes 0.05%; with no cutoff, −0.01%, but mouse-drawn strokes become 4× slower.</p>
+  </div>
+</section>
+
+<section id="limits">
+  <div class="label">Honest limits</div>
+  <h2>Where it breaks</h2>
+  <div class="limits">
+    <div class="limit"><b>Grain at few samples</b><span>With spreading, one sample per pixel is grainy. Error halves with every 4× more samples: about a second of frames without vsync.</span></div>
+    <div class="limit"><b>Cost grows with every stroke segment</b><span>0.94 ms per 100 segments, so about 1,800 fit in a 16.6 ms frame. For very long sessions a grid's fixed cost would win.</span></div>
+    <div class="limit"><b>Large D washes out</b><span>At the app's largest spreading speed, 49% of the contrast is left.</span></div>
+    <div class="limit"><b>Deep zoom</b><span>32-bit floats hold to 10,000×; by 1,000,000× edges break into blocks.</span></div>
+  </div>
+  <figure class="narrow">
+    <div class="fig"><img src="media/zoom.png" alt="Four close-ups of a straight edge: clean, rough, blocky, and clean again for the 64-bit reference."></div>
+    <figcaption>Zooming into one ink edge: GPU at 10⁴×, 10⁵× and 10⁶×, and the 64-bit Python reference at 10⁶×.</figcaption>
+  </figure>
+  <p class="note">Not implemented from the paper: masks, pinch and twist tools, walls, curved strokes. Spreading happens only during waits. Measured on one GPU.</p>
+</section>
+
+<section id="build">
+  <div class="label">Try it</div>
+  <h2>Build and run</h2>
+  <div class="prose">
+    <p>Windows 10/11, a GPU with Vulkan 1.3, the <a href="https://vulkan.lunarg.com/sdk/home">LunarG Vulkan SDK</a>, Visual Studio 2022 Build Tools and CMake 3.25+. Libraries download automatically on the first build.</p>
+  </div>
+  <pre><code>cmake --workflow --preset release
+build\Release\wet_mixwell.exe --scene scenes/stones.json</code></pre>
+  <div class="table-wrap"><table>
+    <thead><tr><th>Input</th><th>Action</th></tr></thead>
+    <tbody>
+      <tr><td>Left-drag</td><td>Draw a stroke</td></tr>
+      <tr><td>Right-click</td><td>Drop ink</td></tr>
+      <tr><td>Arrow keys</td><td>Pull a comb in that direction (Right then Left: Gel-Git)</td></tr>
+      <tr><td>W</td><td>Wait: let the ink spread (set the speed with the D slider)</td></tr>
+      <tr><td>Z</td><td>Undo the last action</td></tr>
+      <tr><td>Mouse wheel / middle-drag</td><td>Zoom / pan</td></tr>
+      <tr><td>V</td><td>Vsync on or off</td></tr>
+    </tbody>
+  </table></div>
+  <p class="note">Check any scene against the Python reference with <code>python tools/compare.py scenes/marbling.json</code>. The README lists every option, scene and experiment tool.</p>
+</section>
+
+</main>
+<footer>
+  <p>Built on <i>Mixwell: Sharp 2D Fluid Brushes for Progressive Physics-Based Mixing</i>, Doug L. James and Ethan James, ACM TOG 45(4), 2026 (CC BY 4.0). Written from the paper's equations, not the authors' code.</p>
+  <p>Code: MIT license. Libraries: GLFW, vk-bootstrap, Vulkan Memory Allocator, Dear ImGui, nlohmann/json. All scenes are procedural. Built with help from Claude (Anthropic) as a coding and writing assistant; every result was checked by measurement.</p>
+</footer>
+</body>
+</html>
